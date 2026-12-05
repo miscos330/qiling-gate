@@ -1,0 +1,33 @@
+services:
+  qiling-gate:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      - "${QILING_PORT:-8080}:8080"
+    env_file:
+      - .env
+    volumes:
+      - qiling_data:/data
+    restart: unless-stopped
+
+  # Optional production PostgreSQL 17: start with `docker compose --profile postgres up -d`
+  postgres:
+    image: postgres:17-alpine
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_DB: qiling_gate
+      POSTGRES_USER: qiling
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-CHANGE_ME_STRONG_PASSWORD}"
+    volumes:
+      - qiling_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qiling -d qiling_gate"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  qiling_data:
+  qiling_pg:

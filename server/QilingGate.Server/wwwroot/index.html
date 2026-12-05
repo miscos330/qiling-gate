@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>QilingGate — Open Licensing Console</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="login-view" class="login-shell">
+    <div class="login-card">
+      <div class="brand-mark">
+        <span class="brand-badge">QG</span>
+        <div>
+          <h1>QilingGate</h1>
+          <p class="muted">Self-hosted Ed25519 Licensing Console</p>
+        </div>
+      </div>
+      <form id="login-form" class="stack">
+        <label>
+          <span>Username</span>
+          <input id="login-user" name="username" autocomplete="username" value="admin" required />
+        </label>
+        <label>
+          <span>Password</span>
+          <input id="login-pass" name="password" type="password" autocomplete="current-password" required />
+        </label>
+        <div id="login-error" class="alert error hidden"></div>
+        <button type="submit" class="btn primary full">Sign in</button>
+      </form>
+      <p class="foot-note">HttpOnly session cookie + in-memory CSRF token (zero localStorage token persistence).</p>
+    </div>
+  </div>
+
+  <div id="app-view" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand-mark compact">
+        <span class="brand-badge">QG</span>
+        <div>
+          <strong>QilingGate</strong>
+          <small class="muted">v0.1.0 · Apache-2.0</small>
+        </div>
+      </div>
+      <nav class="nav" id="nav">
+        <button data-tab="overview" class="nav-item active">Overview</button>
+        <button data-tab="products" class="nav-item">Products</button>
+        <button data-tab="licenses" class="nav-item">Licenses</button>
+        <button data-tab="devices" class="nav-item">Devices &amp; Seats</button>
+        <button data-tab="keys" class="nav-item">Signing Keys</button>
+        <button data-tab="webhooks" class="nav-item">Webhooks</button>
+        <button data-tab="audit" class="nav-item">Audit Chain</button>
+      </nav>
+      <div class="sidebar-footer">
+        <div class="meta-pill" id="session-pill">—</div>
+        <div class="row gap-sm">
+          <button id="theme-toggle" class="btn ghost sm" type="button">Dark</button>
+          <button id="logout-btn" class="btn ghost sm" type="button">Sign out</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h2 id="page-title">Overview</h2>
+          <p id="page-sub" class="muted">Live tenant telemetry and cryptographic signing status.</p>
+        </div>
+        <div class="row gap-sm">
+          <a href="/openapi/v1.json" target="_blank" rel="noreferrer" class="btn ghost sm">OpenAPI 3.1</a>
+          <button id="stepup-btn" class="btn ghost sm" type="button">Step-Up Auth</button>
+          <button id="refresh-btn" class="btn sm" type="button">Refresh</button>
+        </div>
+      </header>
+
+      <div id="toast" class="toast hidden"></div>
+
+      <section id="tab-overview" class="tab-panel">
+        <div class="kpi-grid" id="kpi-grid"></div>
+        <div class="card">
+          <h3>Runtime Configuration</h3>
+          <div class="kv-grid" id="runtime-kv"></div>
+        </div>
+      </section>
+
+      <section id="tab-products" class="tab-panel hidden">
+        <div class="card">
+          <h3>Create Product</h3>
+          <form id="product-form" class="form-grid">
+            <label><span>Code</span><input id="p-code" placeholder="acme-cli" required /></label>
+            <label><span>Name</span><input id="p-name" placeholder="Acme CLI Pro" required /></label>
+            <label><span>Default Seats</span><input id="p-seats" type="number" min="1" value="2" /></label>
+            <label><span>Lease TTL (s)</span><input id="p-ttl" type="number" min="60" value="3600" /></label>
+            <label><span>Grace (s)</span><input id="p-grace" type="number" min="0" value="300" /></label>
+            <label><span>Accepted Builds (comma)</span><input id="p-builds" placeholder="1.0.0, 1.1.0" /></label>
+            <label class="check"><input id="p-req-build" type="checkbox" /><span>Enforce build allowlist</span></label>
+            <div class="align-end"><button class="btn primary" type="submit">Add Product</button></div>
+          </form>
+        </div>
+        <div class="card">
+          <h3>Products</h3>
+          <div class="table-wrap"><table id="products-table"><thead><tr><th>Code</th><th>Name</th><th>Seats</th><th>TTL / Grace</th><th>Build Allowlist</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </section>
+
+      <section id="tab-licenses" class="tab-panel hidden">
+        <div class="card">
+          <h3>Generate Licenses</h3>
+          <form id="license-form" class="form-grid">
+            <label><span>Product</span><select id="l-product" required></select></label>
+            <label><span>Batch Count</span><input id="l-count" type="number" min="1" max="100" value="1" /></label>
+            <label><span>Label</span><input id="l-label" placeholder="team-order-001" /></label>
+            <label><span>Max Seats</span><input id="l-seats" type="number" min="1" placeholder="default" /></label>
+            <label><span>Duration (days, blank=perpetual)</span><input id="l-days" type="number" min="1" placeholder="365" /></label>
+            <div class="align-end"><button class="btn primary" type="submit">Issue Keys</button></div>
+          </form>
+          <div id="issued-keys-box" class="code-box hidden"></div>
+        </div>
+        <div class="card">
+          <h3>Licenses</h3>
+          <div class="table-wrap"><table id="licenses-table"><thead><tr><th>Key</th><th>Label</th><th>Status</th><th>Seats</th><th>Epoch</th><th>Expires</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </section>
+
+      <section id="tab-devices" class="tab-panel hidden">
+        <div class="card">
+          <div class="row between">
+            <div>
+              <h3>Bound Devices</h3>
+              <p class="muted">Unbinding a single device releases only its session without bumping license-wide <code>session_epoch</code>.</p>
+            </div>
+            <button id="sweep-btn" class="btn sm" type="button">Sweep Expired Seats</button>
+          </div>
+          <div class="table-wrap"><table id="devices-table"><thead><tr><th>Device Key ID</th><th>License</th><th>Label</th><th>Status</th><th>Last Seen</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </section>
+
+      <section id="tab-keys" class="tab-panel hidden">
+        <div class="card">
+          <div class="row between">
+            <div>
+              <h3>Ed25519 Signing Keys</h3>
+              <p class="muted">Retired keys remain verify-enabled during lease overlap; rotation requires active Step-Up auth.</p>
+            </div>
+            <button id="rotate-key-btn" class="btn danger sm" type="button">Rotate Primary Key</button>
+          </div>
+          <div class="table-wrap"><table id="keys-table"><thead><tr><th>Key ID</th><th>Algorithm</th><th>State</th><th>Public Key (base64url)</th><th>Created</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </section>
+
+      <section id="tab-webhooks" class="tab-panel hidden">
+        <div class="card">
+          <h3>Add Outbound Webhook</h3>
+          <form id="webhook-form" class="form-grid">
+            <label><span>Name</span><input id="w-name" placeholder="billing-sync" required /></label>
+            <label><span>Endpoint URL</span><input id="w-url" type="url" placeholder="https://example.com/hooks/qiling" required /></label>
+            <label><span>Events (comma or *)</span><input id="w-events" value="*" /></label>
+            <div class="align-end"><button class="btn primary" type="submit">Create Webhook</button></div>
+          </form>
+          <div id="webhook-secret-box" class="code-box hidden"></div>
+        </div>
+        <div class="card">
+          <h3>Configured Endpoints</h3>
+          <div class="table-wrap"><table id="webhooks-table"><thead><tr><th>Name</th><th>URL</th><th>Events</th><th>Secret</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </section>
+
+      <section id="tab-audit" class="tab-panel hidden">
+        <div class="card">
+          <div class="row between">
+            <div>
+              <h3>Tamper-Evident Audit Chain</h3>
+              <p class="muted">Normalized-before-hash length-prefixed SHA-256 chain.</p>
+            </div>
+            <button id="verify-audit-btn" class="btn primary sm" type="button">Verify Integrity</button>
+          </div>
+          <div id="audit-verify-banner" class="alert hidden"></div>
+          <div class="table-wrap"><table id="audit-table"><thead><tr><th>#</th><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Hash</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="stepup-dialog" class="modal">
+    <form id="stepup-form" class="stack">
+      <h3>Step-Up Verification</h3>
+      <p class="muted">Re-enter your admin password to authorize sensitive changes for the next 10 minutes.</p>
+      <label><span>Password</span><input id="stepup-pass" type="password" required /></label>
+      <div class="row end gap-sm">
+        <button id="stepup-cancel" class="btn ghost" type="button">Cancel</button>
+        <button class="btn primary" type="submit">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

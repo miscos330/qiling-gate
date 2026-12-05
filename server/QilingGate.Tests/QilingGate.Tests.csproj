@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <NoWarn>xUnit1051</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\QilingGate.Domain\QilingGate.Domain.csproj" />
+    <ProjectReference Include="..\QilingGate.Signing\QilingGate.Signing.csproj" />
+    <ProjectReference Include="..\QilingGate.Storage\QilingGate.Storage.csproj" />
+    <ProjectReference Include="..\QilingGate.Server\QilingGate.Server.csproj" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.6.0" />
+    <PackageReference Include="xunit.v3" Version="3.2.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>QilingGate.Signing</AssemblyName>
+    <RootNamespace>QilingGate.Signing</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\QilingGate.Domain\QilingGate.Domain.csproj" />
+  </ItemGroup>
+</Project>

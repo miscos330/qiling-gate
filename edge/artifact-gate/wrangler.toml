@@ -1,0 +1,18 @@
+name = "qiling-artifact-gate"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[vars]
+MAX_CLOCK_SKEW_SECONDS = "60"
+
+[[r2_buckets]]
+binding = "ARTIFACTS"
+bucket_name = "your-artifacts-bucket"
+
+[[durable_objects.bindings]]
+name = "GRANT_LEDGER"
+class_name = "GrantLedgerDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GrantLedgerDO"]

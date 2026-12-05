@@ -1,0 +1,51 @@
+# .NET
+bin/
+obj/
+out/
+publish/
+TestResults/
+*.user
+*.suo
+*.pdb
+*.nupkg
+.vs/
+
+# Databases & local runtime state
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+data/
+
+# Secrets & local env
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.age
+*.pfx
+*.p12
+
+# Node / Edge / Web
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+
+# C++ / CMake
+build/
+cmake-build-*/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*.log

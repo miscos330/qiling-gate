@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>QilingGate.Storage</AssemblyName>
+    <RootNamespace>QilingGate.Storage</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\QilingGate.Domain\QilingGate.Domain.csproj" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.15" />
+    <PackageReference Include="Npgsql" Version="9.0.5" />
+    <EmbeddedResource Include="Migrations\**\*.sql" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <AssemblyName>QilingGate.Server</AssemblyName>
+    <RootNamespace>QilingGate.Server</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\QilingGate.Domain\QilingGate.Domain.csproj" />
+    <ProjectReference Include="..\QilingGate.Signing\QilingGate.Signing.csproj" />
+    <ProjectReference Include="..\QilingGate.Storage\QilingGate.Storage.csproj" />
+  </ItemGroup>
+</Project>
