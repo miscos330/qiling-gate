@@ -1,4 +1,4 @@
-// QilingGate Admin Console v0.2.0
+// QilingGate Admin Console v0.2.1
 // Security invariant: CSRF token and session state stay strictly inside module memory (zero localStorage).
 let csrfToken = null;
 let currentTab = 'overview';

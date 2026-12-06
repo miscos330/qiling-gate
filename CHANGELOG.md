@@ -2,6 +2,14 @@
 
 All notable changes to **QilingGate** are documented here.
 
+## [0.2.1] - 2026-12-06
+
+### Fixed
+- **PostgreSQL `SERIALIZABLE` retry (`40001`) preservation**: guard `tx.RollbackAsync()` when `NpgsqlTransaction` has already completed after a commit-time `40001` conflict so `InvalidOperationException` never masks the original `PostgresException` from `SerializableRetry` (raised retry budget to `8` attempts).
+- **Concurrent PostgreSQL audit-chain appends (`23505`)**: serialize per-tenant `AppendAuditAsync` writes using `READ COMMITTED` + transaction-scoped `pg_advisory_xact_lock(7148201, hashtext(@tid))` so concurrent activations never collide on `audit_log(tenant_id, sequence)`.
+- **Cross-provider `SMALLINT` status reads**: read `status` via `Convert.ToInt32(r.GetValue(i))` across SQLite and PostgreSQL.
+- **CI PostgreSQL log visibility**: stream `dotnet test` output via `tee` and explicitly verify `Passed: 1` with zero skipped tests against real `postgres:17-alpine`.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

@@ -67,13 +67,14 @@ async function main() {
 
   // 1. Health, interactive /docs, and OpenAPI 3.1
   const health = await waitHealthy();
-  assert(health.version === '0.2.0', `expected version 0.2.0, got ${health.version}`);
+  const expectedVer = process.env.QILING_EXPECTED_VERSION || '0.2.1';
+  assert(health.version === expectedVer, `expected version ${expectedVer}, got ${health.version}`);
   const docs = await reqJson('/docs');
   assert(docs.status === 200 && docs.text.includes('QilingGate API Reference'), 'GET /docs failed');
   const openapi = await reqJson('/openapi/v1.json');
-  assert(openapi.status === 200 && openapi.data?.info?.version === '0.2.0', 'OpenAPI version mismatch');
+  assert(openapi.status === 200 && openapi.data?.info?.version === expectedVer, 'OpenAPI version mismatch');
   const rootHtml = await reqJson('/');
-  assert(rootHtml.status === 200 && rootHtml.text.includes('v0.2.0'), 'Web console index.html failed');
+  assert(rootHtml.status === 200 && rootHtml.text.includes(`v${expectedVer}`), 'Web console index.html failed');
 
   // 2. Metrics bearer guard
   if (metricsToken) {
@@ -250,7 +251,7 @@ async function main() {
   // 9. Prometheus /metrics content & counters
   const metricsHeaders = metricsToken ? { authorization: `Bearer ${metricsToken}` } : {};
   const m = await reqJson('/metrics', { headers: metricsHeaders });
-  assert(m.status === 200 && m.text.includes('qiling_build_info') && m.text.includes('version="0.2.0"'), 'Prometheus /metrics build info missing');
+  assert(m.status === 200 && m.text.includes('qiling_build_info') && m.text.includes(`version="${expectedVer}"`), 'Prometheus /metrics build info missing');
   assert(/qiling_activations_total\{outcome="ok"\} [1-9]/.test(m.text), 'expected ok activations counter >= 1');
   assert(/qiling_renewals_total\{outcome="ok"\} [1-9]/.test(m.text), 'expected ok renewals counter >= 1');
   if (stripeSecret) {

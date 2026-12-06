@@ -9,7 +9,7 @@
     <RollForward>Major</RollForward>
     <Authors>QilingGate Contributors</Authors>
     <Product>QilingGate</Product>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
   </PropertyGroup>
 </Project>

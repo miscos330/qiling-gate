@@ -56,7 +56,7 @@ public static class OpenApiDocumentBuilder
       "openapi": "3.1.0",
       "info": {
         "title": "QilingGate API",
-        "version": "0.2.0",
+        "version": "0.2.1",
         "license": { "name": "Apache-2.0" },
         "description": "Self-hosted open-source software licensing and Ed25519 release verification server."
       },

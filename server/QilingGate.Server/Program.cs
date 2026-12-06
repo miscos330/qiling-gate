@@ -141,7 +141,7 @@ app.UseDefaultFiles();
 app.UseStaticFiles();
 
 const string AdminCookieName = "qg_admin";
-const string ServiceVersion = "0.2.0";
+const string ServiceVersion = "0.2.1";
 
 static IResult ToResult<T>(ApiOutcome<T> o) =>
     o.Ok ? Results.Json(o.Data, statusCode: o.StatusCode) : Results.Json(new { error = o.Error }, statusCode: o.StatusCode);
