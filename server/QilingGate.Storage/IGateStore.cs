@@ -157,6 +157,9 @@ public interface IGateStore
     // Admin Users & Sessions (read-only lookup on invalid/expired cookies — ZERO DB writes!)
     Task<AdminUser?> GetAdminUserByUsernameAsync(string username, CancellationToken ct = default);
     Task<AdminUser> EnsureAdminUserAsync(string tenantId, string username, string passwordHash, string role, long nowUnix, CancellationToken ct = default);
+    Task<AdminUser?> CreateAdminUserAsync(string tenantId, string username, string passwordHash, string role, long nowUnix, CancellationToken ct = default);
+    Task<IReadOnlyList<AdminUser>> ListAdminUsersAsync(string tenantId, CancellationToken ct = default);
+    Task<bool> DeleteAdminUserAsync(string tenantId, string userId, CancellationToken ct = default);
     Task<AdminSession> CreateAdminSessionAsync(AdminSession session, CancellationToken ct = default);
     Task<AdminSession?> GetAdminSessionByTokenHashAsync(string tokenHashHex, long nowUnix, CancellationToken ct = default);
     Task<bool> ExtendAdminStepUpAsync(string sessionId, long newStepUpExpiresAtUnix, CancellationToken ct = default);

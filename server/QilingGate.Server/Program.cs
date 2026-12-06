@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.RateLimiting;
 using QilingGate.Domain;
 using QilingGate.Server;
 using QilingGate.Signing;
@@ -60,15 +61,48 @@ var signer = new CachedSignerAdapter(
     TimeSpan.FromSeconds(Math.Max(10, options.SignerNegativeCacheTtlSeconds)),
     clock: clock);
 
+var metrics = new GateMetrics();
 var webhookHttp = new HttpClient();
 var webhooks = new WebhookDispatcher(store, webhookHttp, clock);
 var engine = new LicensingEngine(store, signer, hasher, options, clock, webhooks);
+
+builder.Services.AddRateLimiter(rl =>
+{
+    rl.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    rl.OnRejected = async (ctx, ct) =>
+    {
+        metrics.IncRateLimited();
+        ctx.HttpContext.Response.ContentType = "application/json; charset=utf-8";
+        await ctx.HttpContext.Response.WriteAsync("{\"error\":\"rate_limit_exceeded\"}", ct);
+    };
+    rl.AddPolicy("auth", httpCtx =>
+    {
+        var ip = httpCtx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter($"auth:{ip}", _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = options.RateLimitAuthPerMinute,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+        });
+    });
+    rl.AddPolicy("public", httpCtx =>
+    {
+        var ip = httpCtx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter($"pub:{ip}", _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = options.RateLimitPublicPerMinute,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+        });
+    });
+});
 
 builder.Services.AddSingleton(options);
 builder.Services.AddSingleton(clock);
 builder.Services.AddSingleton(hasher);
 builder.Services.AddSingleton(store);
 builder.Services.AddSingleton<ISignerAdapter>(signer);
+builder.Services.AddSingleton(metrics);
 builder.Services.AddSingleton(webhooks);
 builder.Services.AddSingleton(engine);
 builder.Services.AddHostedService<BackgroundSweeperService>();
@@ -102,15 +136,18 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
+app.UseRateLimiter();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
 const string AdminCookieName = "qg_admin";
+const string ServiceVersion = "0.2.0";
 
 static IResult ToResult<T>(ApiOutcome<T> o) =>
     o.Ok ? Results.Json(o.Data, statusCode: o.StatusCode) : Results.Json(new { error = o.Error }, statusCode: o.StatusCode);
 
-async Task<(AdminSession? Session, IResult? Error)> RequireAdminAsync(HttpContext ctx, bool requireCsrf, bool requireStepUp = false)
+async Task<(AdminSession? Session, IResult? Error)> RequireAdminAsync(
+    HttpContext ctx, bool requireCsrf, bool requireStepUp = false, string minRole = AdminRoles.Auditor)
 {
     if (!ctx.Request.Cookies.TryGetValue(AdminCookieName, out var rawToken) || string.IsNullOrWhiteSpace(rawToken))
         return (null, Results.Json(new { error = "unauthorized" }, statusCode: 401));
@@ -121,6 +158,9 @@ async Task<(AdminSession? Session, IResult? Error)> RequireAdminAsync(HttpContex
     var sess = await store.GetAdminSessionByTokenHashAsync(tokenHash, now, ctx.RequestAborted);
     if (sess is null)
         return (null, Results.Json(new { error = "unauthorized" }, statusCode: 401));
+
+    if (!AdminRoles.Satisfies(sess.Role, minRole))
+        return (null, Results.Json(new { error = "insufficient_role", required_role = minRole }, statusCode: 403));
 
     if (requireCsrf)
     {
@@ -135,7 +175,7 @@ async Task<(AdminSession? Session, IResult? Error)> RequireAdminAsync(HttpContex
     return (sess, null);
 }
 
-// ---- Health & OpenAPI ----
+// ---- Health, Metrics & Interactive API Docs ----
 app.MapGet("/healthz", async (CancellationToken ct) =>
 {
     var primary = await signer.GetPrimaryKeyAsync(ct);
@@ -143,7 +183,7 @@ app.MapGet("/healthz", async (CancellationToken ct) =>
     {
         status = "ok",
         service = "qiling-gate",
-        version = "0.1.0",
+        version = ServiceVersion,
         storage = store.ProviderName,
         signer = options.SignerProvider,
         active_key_id = primary.KeyId,
@@ -151,7 +191,39 @@ app.MapGet("/healthz", async (CancellationToken ct) =>
     });
 });
 
+app.MapGet("/metrics", (HttpContext ctx) =>
+{
+    if (!string.IsNullOrWhiteSpace(options.MetricsBearerToken))
+    {
+        var auth = ctx.Request.Headers.Authorization.FirstOrDefault() ?? string.Empty;
+        var presented = auth.StartsWith("Bearer ", StringComparison.Ordinal) ? auth[7..] : string.Empty;
+        if (!ConstantTime.EqualsUtf8(presented, options.MetricsBearerToken))
+            return Results.Json(new { error = "unauthorized" }, statusCode: 401);
+    }
+    var body = metrics.RenderPrometheus(signer.InnerPublicKeyLookups, store.ProviderName, ServiceVersion);
+    return Results.Text(body, "text/plain; version=0.0.4; charset=utf-8");
+});
+
 app.MapGet("/openapi/v1.json", () => Results.Text(OpenApiDocumentBuilder.Json, "application/json; charset=utf-8"));
+
+app.MapGet("/docs", () => Results.Text("""
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QilingGate API Reference</title>
+<style>body{font:14px/1.6 system-ui,sans-serif;max-width:920px;margin:32px auto;padding:0 20px;color:#0f172a;background:#f8fafc}
+h1{margin:0 0 4px}code{font-family:ui-monospace,Consolas,monospace;background:#e2e8f0;padding:2px 6px;border-radius:4px}
+.ep{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px 16px;margin:10px 0;display:flex;gap:12px;align-items:baseline}
+.m{font-weight:700;font-size:12px;padding:2px 8px;border-radius:6px;text-transform:uppercase;color:#fff}
+.get{background:#2563eb}.post{background:#16a34a}.put{background:#d97706}.delete{background:#dc2626}</style>
+</head><body><h1>QilingGate API Reference</h1>
+<p>OpenAPI 3.1 JSON: <a href="/openapi/v1.json">/openapi/v1.json</a> · <a href="/">Admin Console</a> · <a href="/metrics">Prometheus /metrics</a></p>
+<div id="list">Loading…</div>
+<script>fetch('/openapi/v1.json').then(r=>r.json()).then(spec=>{const el=document.getElementById('list');el.innerHTML='';
+for(const[p,ops]of Object.entries(spec.paths)){for(const[m,info]of Object.entries(ops)){
+const d=document.createElement('div');d.className='ep';
+d.innerHTML=`<span class="m ${m}">${m}</span><code>${p}</code><span>${info.summary||''}</span>`;el.appendChild(d);}}});</script>
+</body></html>
+""", "text/html; charset=utf-8"));
 
 // ---- Public Protocol v2 ----
 app.MapGet("/v2/jwks", async (CancellationToken ct) =>
@@ -175,23 +247,45 @@ app.MapGet("/v2/jwks", async (CancellationToken ct) =>
 });
 
 app.MapPost("/v2/challenges", async (ChallengeReq req, CancellationToken ct) =>
-    ToResult(await engine.IssueChallengeAsync(req.Tenant ?? options.DefaultTenantSlug, req.Purpose, req.DeviceKeyId, ct)));
+{
+    var res = await engine.IssueChallengeAsync(req.Tenant ?? options.DefaultTenantSlug, req.Purpose, req.DeviceKeyId, ct);
+    if (res.Ok) metrics.IncChallenge();
+    return ToResult(res);
+}).RequireRateLimiting("public");
 
 app.MapPost("/v2/leases/activate", async (ActivateReq req, CancellationToken ct) =>
-    ToResult(await engine.ActivateAsync(new ActivateCommand(
+{
+    var res = await engine.ActivateAsync(new ActivateCommand(
         req.Tenant ?? options.DefaultTenantSlug, req.ProductCode, req.LicenseKey,
         req.ClientBuild ?? "", req.FingerprintLabel ?? "",
-        req.ChallengeId, req.Nonce, req.DevicePublicKey, req.TimestampUnix, req.Signature), ct)));
+        req.ChallengeId, req.Nonce, req.DevicePublicKey, req.TimestampUnix, req.Signature), ct);
+    metrics.IncActivation(res.Ok);
+    return ToResult(res);
+}).RequireRateLimiting("public");
 
 app.MapPost("/v2/leases/renew", async (RenewReq req, CancellationToken ct) =>
-    ToResult(await engine.RenewAsync(new RenewCommand(
+{
+    var res = await engine.RenewAsync(new RenewCommand(
         req.Tenant ?? options.DefaultTenantSlug, req.LeaseId, req.RefreshToken,
-        req.ClientBuild ?? "", req.ChallengeId, req.Nonce, req.DevicePublicKey, req.TimestampUnix, req.Signature), ct)));
+        req.ClientBuild ?? "", req.ChallengeId, req.Nonce, req.DevicePublicKey, req.TimestampUnix, req.Signature), ct);
+    if (res.Ok && res.Data is not null)
+    {
+        if (res.Data.IdempotentReplay) metrics.IncRenewalIdempotent();
+        else metrics.IncRenewalOk();
+    }
+    else if (res.Error == "refresh_token_reused") metrics.IncRenewalReplay();
+    else metrics.IncRenewalDenied();
+    return ToResult(res);
+}).RequireRateLimiting("public");
 
 app.MapPost("/v2/leases/deactivate", async (DeactivateReq req, CancellationToken ct) =>
-    ToResult(await engine.DeactivateAsync(new DeactivateCommand(
+{
+    var res = await engine.DeactivateAsync(new DeactivateCommand(
         req.Tenant ?? options.DefaultTenantSlug, req.LeaseId,
-        req.ChallengeId, req.Nonce, req.DevicePublicKey, req.TimestampUnix, req.Signature), ct)));
+        req.ChallengeId, req.Nonce, req.DevicePublicKey, req.TimestampUnix, req.Signature), ct);
+    if (res.Ok) metrics.IncDeactivation();
+    return ToResult(res);
+}).RequireRateLimiting("public");
 
 app.MapPost("/v2/leases/verify-offline", async (VerifyOfflineReq req, CancellationToken ct) =>
 {
@@ -199,24 +293,36 @@ app.MapPost("/v2/leases/verify-offline", async (VerifyOfflineReq req, Cancellati
     return valid
         ? Results.Ok(new { valid = true, payload, server_unix = clock.GetUtcNow().ToUnixTimeSeconds() })
         : Results.Json(new { valid = false, error = err }, statusCode: 401);
-});
+}).RequireRateLimiting("public");
 
 app.MapPost("/v2/actions/artifact-grants", async (ArtifactGrantReq req, CancellationToken ct) =>
-    ToResult(await engine.IssueArtifactGrantAsync(new ArtifactGrantCommand(
+{
+    var res = await engine.IssueArtifactGrantAsync(new ArtifactGrantCommand(
         req.Tenant ?? options.DefaultTenantSlug, req.LeaseEnvelope, req.ArtifactPath,
         req.ArtifactSha256Hex, req.OneShot, req.TtlSeconds,
-        req.ChallengeId, req.Nonce, req.DevicePublicKey, req.TimestampUnix, req.Signature), ct)));
+        req.ChallengeId, req.Nonce, req.DevicePublicKey, req.TimestampUnix, req.Signature), ct);
+    if (!res.Ok && res.StatusCode == 403) metrics.IncLiveAuthDenial();
+    return ToResult(res);
+}).RequireRateLimiting("public");
 
 app.MapPost("/v2/actions/content-keys", async (ContentKeyReq req, CancellationToken ct) =>
-    ToResult(await engine.IssueContentKeyEnvelopeAsync(new ContentKeyCommand(
+{
+    var res = await engine.IssueContentKeyEnvelopeAsync(new ContentKeyCommand(
         req.Tenant ?? options.DefaultTenantSlug, req.LeaseEnvelope,
         req.RecipientEcdhPublicKeySpki, req.ContentKeyBase64Url,
-        req.ChallengeId, req.Nonce, req.DevicePublicKey, req.TimestampUnix, req.Signature), ct)));
+        req.ChallengeId, req.Nonce, req.DevicePublicKey, req.TimestampUnix, req.Signature), ct);
+    if (!res.Ok && res.StatusCode == 403) metrics.IncLiveAuthDenial();
+    return ToResult(res);
+}).RequireRateLimiting("public");
 
 app.MapPost("/v2/actions/offline-checkout", async (OfflineCheckoutReq req, CancellationToken ct) =>
-    ToResult(await engine.CheckoutOfflineLicenseAsync(new OfflineCheckoutCommand(
+{
+    var res = await engine.CheckoutOfflineLicenseAsync(new OfflineCheckoutCommand(
         req.Tenant ?? options.DefaultTenantSlug, req.LeaseEnvelope, req.DurationSeconds,
-        req.ChallengeId, req.Nonce, req.DevicePublicKey, req.TimestampUnix, req.Signature), ct)));
+        req.ChallengeId, req.Nonce, req.DevicePublicKey, req.TimestampUnix, req.Signature), ct);
+    if (!res.Ok && res.StatusCode == 403) metrics.IncLiveAuthDenial();
+    return ToResult(res);
+}).RequireRateLimiting("public");
 
 // ---- Generic Inbound Commerce/Provisioning Webhook ----
 app.MapPost("/v2/hooks/provision", async (HttpContext ctx, CancellationToken ct) =>
@@ -230,7 +336,10 @@ app.MapPost("/v2/hooks/provision", async (HttpContext ctx, CancellationToken ct)
     var sigHeader = ctx.Request.Headers["X-QG-Signature"].FirstOrDefault();
     var now = clock.GetUtcNow().ToUnixTimeSeconds();
     if (!long.TryParse(tsHeader, out var ts) || !WebhookDispatcher.VerifyHmacSignature(options.InboundProvisionWebhookSecret, ts, rawBody, sigHeader, now))
+    {
+        metrics.IncWebhookGeneric(false);
         return Results.Json(new { error = "invalid_webhook_signature" }, statusCode: 401);
+    }
 
     ProvisionHookReq? req;
     try { req = JsonSerializer.Deserialize<ProvisionHookReq>(rawBody, new JsonSerializerOptions(JsonSerializerDefaults.Web) { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower }); }
@@ -255,6 +364,7 @@ app.MapPost("/v2/hooks/provision", async (HttpContext ctx, CancellationToken ct)
             now, now);
         await store.CreateLicenseAsync(lic, ct);
         await store.AppendAuditAsync(tenant.Id, "webhook", "provision", "license.issued", "license", lic.Id, lic.MetadataJson, now, ct);
+        metrics.IncWebhookGeneric(true);
         return Results.Ok(new { license_id = lic.Id, license_key = plain, key_prefix = prefix, expires_at_unix = exp });
     }
     if (string.Equals(req.Action, "revoke", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(req.LicenseId))
@@ -262,6 +372,7 @@ app.MapPost("/v2/hooks/provision", async (HttpContext ctx, CancellationToken ct)
         var updated = await store.SetLicenseStatusAsync(tenant.Id, req.LicenseId, LicenseStatus.Revoked, true, now, ct);
         if (updated is null) return Results.Json(new { error = "license_not_found" }, statusCode: 404);
         await store.AppendAuditAsync(tenant.Id, "webhook", "provision", "license.revoked", "license", updated.Id, "{}", now, ct);
+        metrics.IncWebhookGeneric(true);
         return Results.Ok(new { license_id = updated.Id, status = "revoked", session_epoch = updated.SessionEpoch });
     }
     if (string.Equals(req.Action, "suspend", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(req.LicenseId))
@@ -269,11 +380,90 @@ app.MapPost("/v2/hooks/provision", async (HttpContext ctx, CancellationToken ct)
         var updated = await store.SetLicenseStatusAsync(tenant.Id, req.LicenseId, LicenseStatus.Suspended, true, now, ct);
         if (updated is null) return Results.Json(new { error = "license_not_found" }, statusCode: 404);
         await store.AppendAuditAsync(tenant.Id, "webhook", "provision", "license.suspended", "license", updated.Id, "{}", now, ct);
+        metrics.IncWebhookGeneric(true);
         return Results.Ok(new { license_id = updated.Id, status = "suspended", session_epoch = updated.SessionEpoch });
     }
 
+    metrics.IncWebhookGeneric(false);
     return Results.Json(new { error = "unsupported_action" }, statusCode: 400);
-});
+}).RequireRateLimiting("public");
+
+// ---- Native Stripe Webhook Adapter (constant-time t/v1 HMAC verification) ----
+app.MapPost("/v2/hooks/stripe", async (HttpContext ctx, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(options.StripeWebhookSecret))
+        return Results.Json(new { error = "stripe_webhook_not_configured" }, statusCode: 503);
+
+    using var reader = new StreamReader(ctx.Request.Body, Encoding.UTF8);
+    var rawBody = await reader.ReadToEndAsync(ct);
+    var sigHeader = ctx.Request.Headers["Stripe-Signature"].FirstOrDefault();
+    var now = clock.GetUtcNow().ToUnixTimeSeconds();
+    if (!WebhookDispatcher.VerifyStripeSignature(options.StripeWebhookSecret, rawBody, sigHeader, now))
+    {
+        metrics.IncWebhookStripe(false);
+        return Results.Json(new { error = "invalid_stripe_signature" }, statusCode: 401);
+    }
+
+    JsonDocument doc;
+    try { doc = JsonDocument.Parse(rawBody); }
+    catch (JsonException) { metrics.IncWebhookStripe(false); return Results.Json(new { error = "invalid_json" }, statusCode: 400); }
+
+    using (doc)
+    {
+        var root = doc.RootElement;
+        var evType = root.TryGetProperty("type", out var tEl) ? tEl.GetString() ?? "" : "";
+        var evId = root.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
+        if (!root.TryGetProperty("data", out var dataEl) || !dataEl.TryGetProperty("object", out var objEl))
+            return Results.Ok(new { ignored = true, event_type = evType });
+
+        static string? Meta(JsonElement o, string key) =>
+            o.TryGetProperty("metadata", out var m) && m.ValueKind == JsonValueKind.Object && m.TryGetProperty(key, out var v) ? v.GetString() : null;
+
+        var tenantSlug = Meta(objEl, "tenant") ?? options.DefaultTenantSlug;
+        var tenant = await store.GetTenantBySlugAsync(tenantSlug, ct);
+        if (tenant is null) { metrics.IncWebhookStripe(false); return Results.Json(new { error = "tenant_not_found" }, statusCode: 404); }
+
+        if (evType == "checkout.session.completed")
+        {
+            var prodCode = Meta(objEl, "product_code");
+            if (string.IsNullOrWhiteSpace(prodCode))
+                return Results.Ok(new { ignored = true, reason = "missing_product_code_metadata" });
+            var prod = await store.GetProductByCodeAsync(tenant.Id, prodCode, ct);
+            if (prod is null) { metrics.IncWebhookStripe(false); return Results.Json(new { error = "product_not_found" }, statusCode: 404); }
+
+            var days = int.TryParse(Meta(objEl, "duration_days"), out var d) ? d : 0;
+            var seats = int.TryParse(Meta(objEl, "max_seats"), out var s) && s > 0 ? s : prod.DefaultMaxSeats;
+            var label = Meta(objEl, "label") ?? $"stripe:{evId}";
+            var (plain, prefix) = KeyHasher.GenerateLicenseKey(prod.Code);
+            var exp = days > 0 ? now + days * 86_400L : (long?)null;
+            var metaJson = JsonSerializer.Serialize(new { provider = "stripe", stripe_event_id = evId });
+            var lic = new License(
+                RelationalGateStore.NewId("lic"), tenant.Id, prod.Id,
+                hasher.HashLicenseKey(plain), prefix, label,
+                LicenseStatus.Active, seats, prod.DefaultLeaseTtlSeconds, prod.DefaultGraceSeconds,
+                1, exp, metaJson, now, now);
+            await store.CreateLicenseAsync(lic, ct);
+            await store.AppendAuditAsync(tenant.Id, "webhook", "stripe", "license.issued", "license", lic.Id, metaJson, now, ct);
+            metrics.IncWebhookStripe(true);
+            return Results.Ok(new { action = "issued", license_id = lic.Id, license_key = plain, key_prefix = prefix, expires_at_unix = exp });
+        }
+
+        if (evType is "charge.refunded" or "customer.subscription.deleted")
+        {
+            var licId = Meta(objEl, "license_id");
+            if (string.IsNullOrWhiteSpace(licId))
+                return Results.Ok(new { ignored = true, reason = "missing_license_id_metadata" });
+            var updated = await store.SetLicenseStatusAsync(tenant.Id, licId, LicenseStatus.Revoked, true, now, ct);
+            if (updated is null) { metrics.IncWebhookStripe(false); return Results.Json(new { error = "license_not_found" }, statusCode: 404); }
+            await store.AppendAuditAsync(tenant.Id, "webhook", "stripe", "license.revoked", "license", updated.Id, JsonSerializer.Serialize(new { stripe_event = evType, stripe_event_id = evId }), now, ct);
+            metrics.IncWebhookStripe(true);
+            return Results.Ok(new { action = "revoked", license_id = updated.Id, session_epoch = updated.SessionEpoch });
+        }
+
+        metrics.IncWebhookStripe(true);
+        return Results.Ok(new { ignored = true, event_type = evType });
+    }
+}).RequireRateLimiting("public");
 
 // ---- Admin Authentication (HttpOnly cookie + in-memory CSRF + bounded Step-Up TTL) ----
 app.MapPost("/admin/api/auth/login", async (HttpContext ctx, LoginReq req, CancellationToken ct) =>
@@ -319,7 +509,7 @@ app.MapPost("/admin/api/auth/login", async (HttpContext ctx, LoginReq req, Cance
         step_up_expires_at_unix = session.StepUpExpiresAtUnix,
         step_up_ttl_seconds = stepUpTtl,
     });
-});
+}).RequireRateLimiting("auth");
 
 app.MapGet("/admin/api/auth/me", async (HttpContext ctx) =>
 {
@@ -352,7 +542,7 @@ app.MapPost("/admin/api/auth/step-up", async (HttpContext ctx, StepUpReq req, Ca
     await store.ExtendAdminStepUpAsync(sess.Id, newExp, ct);
     await store.AppendAuditAsync(sess.TenantId, "admin", sess.Username, "admin.step_up", "session", sess.Id, JsonSerializer.Serialize(new { ttl_seconds = ttl }), now, ct);
     return Results.Ok(new { step_up_expires_at_unix = newExp, step_up_ttl_seconds = ttl });
-});
+}).RequireRateLimiting("auth");
 
 app.MapPost("/admin/api/auth/logout", async (HttpContext ctx, CancellationToken ct) =>
 {
@@ -384,7 +574,7 @@ app.MapGet("/admin/api/products", async (HttpContext ctx, CancellationToken ct) 
 
 app.MapPost("/admin/api/products", async (HttpContext ctx, CreateProductReq req, CancellationToken ct) =>
 {
-    var (sess, err) = await RequireAdminAsync(ctx, true);
+    var (sess, err) = await RequireAdminAsync(ctx, true, minRole: AdminRoles.Operator);
     if (err is not null || sess is null) return err!;
     if (string.IsNullOrWhiteSpace(req.Code) || string.IsNullOrWhiteSpace(req.Name))
         return Results.Json(new { error = "code_and_name_required" }, statusCode: 400);
@@ -410,7 +600,7 @@ app.MapPost("/admin/api/products", async (HttpContext ctx, CreateProductReq req,
 
 app.MapPut("/admin/api/products/{id}", async (HttpContext ctx, string id, UpdateProductReq req, CancellationToken ct) =>
 {
-    var (sess, err) = await RequireAdminAsync(ctx, true);
+    var (sess, err) = await RequireAdminAsync(ctx, true, minRole: AdminRoles.Operator);
     if (err is not null || sess is null) return err!;
     var now = clock.GetUtcNow().ToUnixTimeSeconds();
     var updated = await store.UpdateProductAsync(
@@ -432,7 +622,7 @@ app.MapGet("/admin/api/licenses", async (HttpContext ctx, string? product_id, Ca
 
 app.MapPost("/admin/api/licenses", async (HttpContext ctx, CreateLicensesReq req, CancellationToken ct) =>
 {
-    var (sess, err) = await RequireAdminAsync(ctx, true);
+    var (sess, err) = await RequireAdminAsync(ctx, true, minRole: AdminRoles.Operator);
     if (err is not null || sess is null) return err!;
     var prod = await store.GetProductByIdAsync(sess.TenantId, req.ProductId ?? "", ct);
     if (prod is null) return Results.Json(new { error = "product_not_found" }, statusCode: 404);
@@ -466,7 +656,7 @@ app.MapPost("/admin/api/licenses/{id}/status", async (HttpContext ctx, string id
     if (!Enum.TryParse<LicenseStatus>(req.Status, true, out var status))
         return Results.Json(new { error = "invalid_status" }, statusCode: 400);
     var sensitive = status is LicenseStatus.Revoked or LicenseStatus.Suspended;
-    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: sensitive);
+    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: sensitive, minRole: AdminRoles.Operator);
     if (err is not null || sess is null) return err!;
 
     var now = clock.GetUtcNow().ToUnixTimeSeconds();
@@ -478,7 +668,7 @@ app.MapPost("/admin/api/licenses/{id}/status", async (HttpContext ctx, string id
 
 app.MapPost("/admin/api/licenses/{id}/revoke-sessions", async (HttpContext ctx, string id, CancellationToken ct) =>
 {
-    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: true);
+    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: true, minRole: AdminRoles.Operator);
     if (err is not null || sess is null) return err!;
     var now = clock.GetUtcNow().ToUnixTimeSeconds();
     var revoked = await store.RevokeAllSessionsForLicenseAsync(sess.TenantId, id, bumpSessionEpoch: true, now, ct);
@@ -504,7 +694,7 @@ app.MapPost("/admin/api/devices/{id}/{actionName}", async (HttpContext ctx, stri
     };
     if (targetStatus is null) return Results.Json(new { error = "invalid_action" }, statusCode: 400);
 
-    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: targetStatus == DeviceStatus.Banned);
+    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: targetStatus == DeviceStatus.Banned, minRole: AdminRoles.Operator);
     if (err is not null || sess is null) return err!;
     var now = clock.GetUtcNow().ToUnixTimeSeconds();
     var updated = await store.SetDeviceStatusAsync(sess.TenantId, id, targetStatus.Value, now, ct);
@@ -523,7 +713,7 @@ app.MapGet("/admin/api/sessions", async (HttpContext ctx, bool? active_only, Can
 
 app.MapPost("/admin/api/sessions/sweep", async (HttpContext ctx, CancellationToken ct) =>
 {
-    var (sess, err) = await RequireAdminAsync(ctx, true);
+    var (sess, err) = await RequireAdminAsync(ctx, true, minRole: AdminRoles.Operator);
     if (err is not null || sess is null) return err!;
     var now = clock.GetUtcNow().ToUnixTimeSeconds();
     var expiredSessions = await store.SweepExpiredSessionsAsync(now, ct);
@@ -540,7 +730,7 @@ app.MapGet("/admin/api/keys", async (HttpContext ctx, CancellationToken ct) =>
 
 app.MapPost("/admin/api/keys/rotate", async (HttpContext ctx, CancellationToken ct) =>
 {
-    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: true);
+    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: true, minRole: AdminRoles.Owner);
     if (err is not null || sess is null) return err!;
     var rotated = await signer.RotateKeyAsync(ct);
     var now = clock.GetUtcNow().ToUnixTimeSeconds();
@@ -558,7 +748,7 @@ app.MapGet("/admin/api/webhooks", async (HttpContext ctx, CancellationToken ct) 
 
 app.MapPost("/admin/api/webhooks", async (HttpContext ctx, CreateWebhookReq req, CancellationToken ct) =>
 {
-    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: true);
+    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: true, minRole: AdminRoles.Owner);
     if (err is not null || sess is null) return err!;
     if (string.IsNullOrWhiteSpace(req.Name) || !Uri.TryCreate(req.Url, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http"))
         return Results.Json(new { error = "invalid_webhook_parameters" }, statusCode: 400);
@@ -574,7 +764,7 @@ app.MapPost("/admin/api/webhooks", async (HttpContext ctx, CreateWebhookReq req,
 
 app.MapDelete("/admin/api/webhooks/{id}", async (HttpContext ctx, string id, CancellationToken ct) =>
 {
-    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: true);
+    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: true, minRole: AdminRoles.Owner);
     if (err is not null || sess is null) return err!;
     var ok = await store.DeleteWebhookAsync(sess.TenantId, id, ct);
     if (!ok) return Results.Json(new { error = "webhook_not_found" }, statusCode: 404);
@@ -603,6 +793,43 @@ app.MapGet("/admin/api/audit/verify", async (HttpContext ctx, CancellationToken 
     var all = await store.ListAuditEntriesAsync(sess.TenantId, 5000, ascending: true, ct);
     var (valid, badSeq, reason) = AuditChain.Verify(all);
     return Results.Ok(new { valid, checked_entries = all.Count, first_invalid_sequence = badSeq, reason });
+});
+
+// ---- Multi-Admin RBAC User Management (owner only) ----
+app.MapGet("/admin/api/users", async (HttpContext ctx, CancellationToken ct) =>
+{
+    var (sess, err) = await RequireAdminAsync(ctx, false, minRole: AdminRoles.Owner);
+    if (err is not null || sess is null) return err!;
+    var list = await store.ListAdminUsersAsync(sess.TenantId, ct);
+    return Results.Ok(new { items = list.Select(u => new { u.Id, u.Username, u.Role, u.CreatedAtUnix, is_self = u.Id == sess.UserId }) });
+});
+
+app.MapPost("/admin/api/users", async (HttpContext ctx, CreateAdminUserReq req, CancellationToken ct) =>
+{
+    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: true, minRole: AdminRoles.Owner);
+    if (err is not null || sess is null) return err!;
+    if (string.IsNullOrWhiteSpace(req.Username) || req.Username.Trim().Length < 3 || string.IsNullOrEmpty(req.Password) || req.Password.Length < 8)
+        return Results.Json(new { error = "username_min_3_and_password_min_8" }, statusCode: 400);
+    if (!AdminRoles.IsValid(req.Role))
+        return Results.Json(new { error = "invalid_role_use_owner_operator_auditor" }, statusCode: 400);
+
+    var now = clock.GetUtcNow().ToUnixTimeSeconds();
+    var created = await store.CreateAdminUserAsync(sess.TenantId, req.Username, PasswordHasher.Hash(req.Password), AdminRoles.Normalize(req.Role), now, ct);
+    if (created is null) return Results.Json(new { error = "username_already_exists" }, statusCode: 409);
+    await store.AppendAuditAsync(sess.TenantId, "admin", sess.Username, "admin_user.created", "admin_user", created.Id, JsonSerializer.Serialize(new { username = created.Username, role = created.Role }), now, ct);
+    return Results.Json(new { created.Id, created.Username, created.Role, created.CreatedAtUnix }, statusCode: 201);
+});
+
+app.MapDelete("/admin/api/users/{id}", async (HttpContext ctx, string id, CancellationToken ct) =>
+{
+    var (sess, err) = await RequireAdminAsync(ctx, requireCsrf: true, requireStepUp: true, minRole: AdminRoles.Owner);
+    if (err is not null || sess is null) return err!;
+    if (ConstantTime.EqualsUtf8(id, sess.UserId))
+        return Results.Json(new { error = "cannot_delete_current_admin" }, statusCode: 400);
+    var ok = await store.DeleteAdminUserAsync(sess.TenantId, id, ct);
+    if (!ok) return Results.Json(new { error = "admin_user_not_found" }, statusCode: 404);
+    await store.AppendAuditAsync(sess.TenantId, "admin", sess.Username, "admin_user.deleted", "admin_user", id, "{}", clock.GetUtcNow().ToUnixTimeSeconds(), ct);
+    return Results.Ok(new { deleted = true });
 });
 
 app.Run();

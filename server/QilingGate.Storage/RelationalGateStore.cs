@@ -788,6 +788,39 @@ public abstract class RelationalGateStore : IGateStore
         }, ct);
     }
 
+    public Task<AdminUser?> CreateAdminUserAsync(string tenantId, string username, string passwordHash, string role, long nowUnix, CancellationToken ct = default)
+    {
+        var clean = username.Trim().ToLowerInvariant();
+        return RunWriteTxAsync(async (conn, tx, token) =>
+        {
+            var existing = await QuerySingleAsync(conn, tx,
+                "SELECT id, tenant_id, username, password_hash, role, created_at_unix FROM admin_users WHERE username = @u",
+                new Dictionary<string, object?> { ["@u"] = clean },
+                ReadAdminUser, token);
+            if (existing is not null) return null;
+
+            var user = new AdminUser(NewId("adm"), tenantId, clean, passwordHash, role.Trim().ToLowerInvariant(), nowUnix);
+            var inserted = await ExecNonQueryAsync(conn, tx,
+                "INSERT INTO admin_users (id, tenant_id, username, password_hash, role, created_at_unix) VALUES (@id, @tid, @u, @ph, @r, @ts) ON CONFLICT(username) DO NOTHING",
+                new Dictionary<string, object?> { ["@id"] = user.Id, ["@tid"] = user.TenantId, ["@u"] = user.Username, ["@ph"] = user.PasswordHash, ["@r"] = user.Role, ["@ts"] = user.CreatedAtUnix },
+                token);
+            return inserted == 1 ? user : null;
+        }, ct);
+    }
+
+    public Task<IReadOnlyList<AdminUser>> ListAdminUsersAsync(string tenantId, CancellationToken ct = default) =>
+        RunReadAsync((conn, token) => QueryListAsync(conn, null,
+            "SELECT id, tenant_id, username, password_hash, role, created_at_unix FROM admin_users WHERE tenant_id = @tid ORDER BY created_at_unix ASC",
+            new Dictionary<string, object?> { ["@tid"] = tenantId },
+            ReadAdminUser, token), ct);
+
+    public Task<bool> DeleteAdminUserAsync(string tenantId, string userId, CancellationToken ct = default) =>
+        RunWriteTxAsync(async (conn, tx, token) =>
+            await ExecNonQueryAsync(conn, tx,
+                "DELETE FROM admin_users WHERE tenant_id = @tid AND id = @id",
+                new Dictionary<string, object?> { ["@tid"] = tenantId, ["@id"] = userId },
+                token) > 0, ct);
+
     public Task<AdminSession> CreateAdminSessionAsync(AdminSession session, CancellationToken ct = default) =>
         RunWriteTxAsync(async (conn, tx, token) =>
         {

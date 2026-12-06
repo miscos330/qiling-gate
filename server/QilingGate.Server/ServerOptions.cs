@@ -25,6 +25,10 @@ public sealed class ServerOptions
     public string? BootstrapAdminPassword { get; set; }
 
     public string? InboundProvisionWebhookSecret { get; set; }
+    public string? StripeWebhookSecret { get; set; }
+    public string? MetricsBearerToken { get; set; }
+    public int RateLimitAuthPerMinute { get; set; } = 30;
+    public int RateLimitPublicPerMinute { get; set; } = 180;
 
     public int NotBeforeLeewaySeconds { get; set; } = TimePolicy.DefaultNotBeforeLeewaySeconds;
     public int MaxClockSkewSeconds { get; set; } = TimePolicy.DefaultMaxClockSkewSeconds;
@@ -57,6 +61,10 @@ public sealed class ServerOptions
             BootstrapAdminUser = Env("QILING_ADMIN_USER") ?? "admin",
             BootstrapAdminPassword = Env("QILING_ADMIN_PASSWORD"),
             InboundProvisionWebhookSecret = Env("QILING_PROVISION_WEBHOOK_SECRET"),
+            StripeWebhookSecret = Env("QILING_STRIPE_WEBHOOK_SECRET"),
+            MetricsBearerToken = Env("QILING_METRICS_TOKEN"),
+            RateLimitAuthPerMinute = Math.Clamp(EnvInt("QILING_RATE_LIMIT_AUTH_PER_MIN", 30), 5, 10_000),
+            RateLimitPublicPerMinute = Math.Clamp(EnvInt("QILING_RATE_LIMIT_PUBLIC_PER_MIN", 180), 10, 100_000),
             NotBeforeLeewaySeconds = EnvInt("QILING_NBF_LEEWAY_SECONDS", TimePolicy.DefaultNotBeforeLeewaySeconds),
             MaxClockSkewSeconds = EnvInt("QILING_MAX_CLOCK_SKEW_SECONDS", TimePolicy.DefaultMaxClockSkewSeconds),
             ChallengeTtlSeconds = Math.Clamp(EnvInt("QILING_CHALLENGE_TTL_SECONDS", 120), 30, 600),

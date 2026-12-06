@@ -9,26 +9,29 @@
 <body>
   <div id="login-view" class="login-shell">
     <div class="login-card">
-      <div class="brand-mark">
-        <span class="brand-badge">QG</span>
-        <div>
-          <h1>QilingGate</h1>
-          <p class="muted">Self-hosted Ed25519 Licensing Console</p>
+      <div class="row between" style="margin-bottom:18px;align-items:flex-start">
+        <div class="brand-mark" style="margin-bottom:0">
+          <span class="brand-badge">QG</span>
+          <div>
+            <h1>QilingGate</h1>
+            <p class="muted" data-i18n="loginSub">Self-hosted Ed25519 Licensing Console</p>
+          </div>
         </div>
+        <button id="login-lang-toggle" class="btn ghost sm" type="button">中文</button>
       </div>
       <form id="login-form" class="stack">
         <label>
-          <span>Username</span>
+          <span data-i18n="username">Username</span>
           <input id="login-user" name="username" autocomplete="username" value="admin" required />
         </label>
         <label>
-          <span>Password</span>
+          <span data-i18n="password">Password</span>
           <input id="login-pass" name="password" type="password" autocomplete="current-password" required />
         </label>
         <div id="login-error" class="alert error hidden"></div>
-        <button type="submit" class="btn primary full">Sign in</button>
+        <button type="submit" class="btn primary full" data-i18n="signIn">Sign in</button>
       </form>
-      <p class="foot-note">HttpOnly session cookie + in-memory CSRF token (zero localStorage token persistence).</p>
+      <p class="foot-note" data-i18n="loginFoot">HttpOnly session cookie + in-memory CSRF token (zero localStorage token persistence).</p>
     </div>
   </div>
 
@@ -38,23 +41,25 @@
         <span class="brand-badge">QG</span>
         <div>
           <strong>QilingGate</strong>
-          <small class="muted">v0.1.0 · Apache-2.0</small>
+          <small class="muted">v0.2.0 · Apache-2.0</small>
         </div>
       </div>
       <nav class="nav" id="nav">
-        <button data-tab="overview" class="nav-item active">Overview</button>
-        <button data-tab="products" class="nav-item">Products</button>
-        <button data-tab="licenses" class="nav-item">Licenses</button>
-        <button data-tab="devices" class="nav-item">Devices &amp; Seats</button>
-        <button data-tab="keys" class="nav-item">Signing Keys</button>
-        <button data-tab="webhooks" class="nav-item">Webhooks</button>
-        <button data-tab="audit" class="nav-item">Audit Chain</button>
+        <button data-tab="overview" class="nav-item active" data-i18n="navOverview">Overview</button>
+        <button data-tab="products" class="nav-item" data-i18n="navProducts">Products</button>
+        <button data-tab="licenses" class="nav-item" data-i18n="navLicenses">Licenses</button>
+        <button data-tab="devices" class="nav-item" data-i18n="navDevices">Devices &amp; Seats</button>
+        <button data-tab="keys" class="nav-item" data-i18n="navKeys">Signing Keys</button>
+        <button data-tab="webhooks" class="nav-item" data-i18n="navWebhooks">Webhooks</button>
+        <button data-tab="users" class="nav-item hidden" data-min-role="owner" data-i18n="navUsers">Admin Users</button>
+        <button data-tab="audit" class="nav-item" data-i18n="navAudit">Audit Chain</button>
       </nav>
       <div class="sidebar-footer">
         <div class="meta-pill" id="session-pill">—</div>
-        <div class="row gap-sm">
-          <button id="theme-toggle" class="btn ghost sm" type="button">Dark</button>
-          <button id="logout-btn" class="btn ghost sm" type="button">Sign out</button>
+        <div class="row gap-sm wrap">
+          <button id="lang-toggle" class="btn ghost sm" type="button">中文</button>
+          <button id="theme-toggle" class="btn ghost sm" type="button" data-i18n="themeDark">Dark</button>
+          <button id="logout-btn" class="btn ghost sm" type="button" data-i18n="signOut">Sign out</button>
         </div>
       </div>
     </aside>
@@ -65,10 +70,11 @@
           <h2 id="page-title">Overview</h2>
           <p id="page-sub" class="muted">Live tenant telemetry and cryptographic signing status.</p>
         </div>
-        <div class="row gap-sm">
+        <div class="row gap-sm wrap">
+          <a href="/docs" target="_blank" rel="noreferrer" class="btn ghost sm" data-i18n="apiDocs">API Docs</a>
           <a href="/openapi/v1.json" target="_blank" rel="noreferrer" class="btn ghost sm">OpenAPI 3.1</a>
-          <button id="stepup-btn" class="btn ghost sm" type="button">Step-Up Auth</button>
-          <button id="refresh-btn" class="btn sm" type="button">Refresh</button>
+          <button id="stepup-btn" class="btn ghost sm" type="button" data-i18n="stepUpAuth">Step-Up Auth</button>
+          <button id="refresh-btn" class="btn sm" type="button" data-i18n="refresh">Refresh</button>
         </div>
       </header>
 
@@ -77,47 +83,102 @@
       <section id="tab-overview" class="tab-panel">
         <div class="kpi-grid" id="kpi-grid"></div>
         <div class="card">
-          <h3>Runtime Configuration</h3>
+          <h3 data-i18n="runtimeConfig">Runtime Configuration</h3>
           <div class="kv-grid" id="runtime-kv"></div>
         </div>
       </section>
 
       <section id="tab-products" class="tab-panel hidden">
-        <div class="card">
-          <h3>Create Product</h3>
+        <div class="card" data-min-role="operator">
+          <h3 data-i18n="createProduct">Create Product</h3>
           <form id="product-form" class="form-grid">
-            <label><span>Code</span><input id="p-code" placeholder="acme-cli" required /></label>
-            <label><span>Name</span><input id="p-name" placeholder="Acme CLI Pro" required /></label>
-            <label><span>Default Seats</span><input id="p-seats" type="number" min="1" value="2" /></label>
-            <label><span>Lease TTL (s)</span><input id="p-ttl" type="number" min="60" value="3600" /></label>
-            <label><span>Grace (s)</span><input id="p-grace" type="number" min="0" value="300" /></label>
-            <label><span>Accepted Builds (comma)</span><input id="p-builds" placeholder="1.0.0, 1.1.0" /></label>
-            <label class="check"><input id="p-req-build" type="checkbox" /><span>Enforce build allowlist</span></label>
-            <div class="align-end"><button class="btn primary" type="submit">Add Product</button></div>
+            <label><span data-i18n="colCode">Code</span><input id="p-code" placeholder="acme-cli" required /></label>
+            <label><span data-i18n="colName">Name</span><input id="p-name" placeholder="Acme CLI Pro" required /></label>
+            <label><span data-i18n="defaultSeats">Default Seats</span><input id="p-seats" type="number" min="1" value="2" /></label>
+            <label><span data-i18n="leaseTtl">Lease TTL (s)</span><input id="p-ttl" type="number" min="60" value="3600" /></label>
+            <label><span data-i18n="graceSec">Grace (s)</span><input id="p-grace" type="number" min="0" value="300" /></label>
+            <label><span data-i18n="acceptedBuilds">Accepted Builds (comma)</span><input id="p-builds" placeholder="1.0.0, 1.1.0" /></label>
+            <label class="check"><input id="p-req-build" type="checkbox" /><span data-i18n="enforceAllowlist">Enforce build allowlist</span></label>
+            <div class="align-end"><button class="btn primary" type="submit" data-i18n="addProduct">Add Product</button></div>
           </form>
         </div>
         <div class="card">
-          <h3>Products</h3>
-          <div class="table-wrap"><table id="products-table"><thead><tr><th>Code</th><th>Name</th><th>Seats</th><th>TTL / Grace</th><th>Build Allowlist</th></tr></thead><tbody></tbody></table></div>
+          <h3 data-i18n="navProducts">Products</h3>
+          <div class="table-wrap">
+            <table id="products-table">
+              <thead>
+                <tr>
+                  <th data-i18n="colCode">Code</th>
+                  <th data-i18n="colName">Name</th>
+                  <th data-i18n="colSeats">Seats</th>
+                  <th data-i18n="colTtlGrace">TTL / Grace</th>
+                  <th data-i18n="colAllowlist">Build Allowlist</th>
+                  <th data-i18n="colActions">Actions</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <section id="tab-licenses" class="tab-panel hidden">
-        <div class="card">
-          <h3>Generate Licenses</h3>
+        <div class="card" data-min-role="operator">
+          <h3 data-i18n="generateLicenses">Generate Licenses</h3>
           <form id="license-form" class="form-grid">
-            <label><span>Product</span><select id="l-product" required></select></label>
-            <label><span>Batch Count</span><input id="l-count" type="number" min="1" max="100" value="1" /></label>
-            <label><span>Label</span><input id="l-label" placeholder="team-order-001" /></label>
-            <label><span>Max Seats</span><input id="l-seats" type="number" min="1" placeholder="default" /></label>
-            <label><span>Duration (days, blank=perpetual)</span><input id="l-days" type="number" min="1" placeholder="365" /></label>
-            <div class="align-end"><button class="btn primary" type="submit">Issue Keys</button></div>
+            <label><span data-i18n="product">Product</span><select id="l-product" required></select></label>
+            <label><span data-i18n="batchCount">Batch Count</span><input id="l-count" type="number" min="1" max="100" value="1" /></label>
+            <label><span data-i18n="colLabel">Label</span><input id="l-label" placeholder="team-order-001" /></label>
+            <label><span data-i18n="maxSeats">Max Seats</span><input id="l-seats" type="number" min="1" placeholder="default" /></label>
+            <label><span data-i18n="durationDays">Duration (days, blank=perpetual)</span><input id="l-days" type="number" min="1" placeholder="365" /></label>
+            <div class="align-end"><button class="btn primary" type="submit" data-i18n="issueKeys">Issue Keys</button></div>
           </form>
           <div id="issued-keys-box" class="code-box hidden"></div>
         </div>
         <div class="card">
-          <h3>Licenses</h3>
-          <div class="table-wrap"><table id="licenses-table"><thead><tr><th>Key</th><th>Label</th><th>Status</th><th>Seats</th><th>Epoch</th><th>Expires</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
+          <div class="row between" style="margin-bottom:10px">
+            <h3 style="margin:0" data-i18n="navLicenses">Licenses</h3>
+            <div class="row gap-sm wrap">
+              <input id="lic-search" type="search" class="input-sm" placeholder="Search key / label / id…" />
+              <select id="lic-status-filter" class="input-sm">
+                <option value="" data-i18n="filterAll">All statuses</option>
+                <option value="Active" data-i18n="stActive">Active</option>
+                <option value="Suspended" data-i18n="stSuspended">Suspended</option>
+                <option value="Revoked" data-i18n="stRevoked">Revoked</option>
+                <option value="Expired" data-i18n="stExpired">Expired</option>
+              </select>
+              <button id="lic-export-csv" class="btn sm" type="button" data-i18n="exportCsv">Export CSV</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table id="licenses-table">
+              <thead>
+                <tr>
+                  <th data-i18n="colKey">Key</th>
+                  <th data-i18n="colLabel">Label</th>
+                  <th data-i18n="colStatus">Status</th>
+                  <th data-i18n="colSeats">Seats</th>
+                  <th data-i18n="colEpoch">Epoch</th>
+                  <th data-i18n="colExpires">Expires</th>
+                  <th data-i18n="colActions">Actions</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <h3 data-i18n="verifyOfflineTitle">Verify Offline Lease (.qlic / Envelope JSON)</h3>
+          <p class="muted" style="margin-bottom:10px" data-i18n="verifyOfflineSub">Paste a signed Ed25519 envelope JSON to run stateless signature and expiry verification via POST /v2/leases/verify-offline.</p>
+          <form id="verify-offline-form" class="stack">
+            <textarea id="verify-offline-input" rows="4" placeholder='{"algorithm":"Ed25519","key_id":"...","payload_base64_url":"...","signature_base64_url":"..."}'></textarea>
+            <div class="row end gap-sm">
+              <button class="btn sm" type="button" id="verify-offline-clear" data-i18n="clear">Clear</button>
+              <button class="btn primary sm" type="submit" data-i18n="verifySignature">Verify Signature</button>
+            </div>
+          </form>
+          <div id="verify-offline-result" class="alert hidden"></div>
+          <div id="verify-offline-payload" class="code-box hidden"></div>
         </div>
       </section>
 
@@ -125,12 +186,26 @@
         <div class="card">
           <div class="row between">
             <div>
-              <h3>Bound Devices</h3>
-              <p class="muted">Unbinding a single device releases only its session without bumping license-wide <code>session_epoch</code>.</p>
+              <h3 data-i18n="boundDevices">Bound Devices</h3>
+              <p class="muted" data-i18n="boundDevicesSub">Unbinding a single device releases only its session without bumping license-wide session_epoch.</p>
             </div>
-            <button id="sweep-btn" class="btn sm" type="button">Sweep Expired Seats</button>
+            <button id="sweep-btn" class="btn sm" type="button" data-min-role="operator" data-i18n="sweepSeats">Sweep Expired Seats</button>
           </div>
-          <div class="table-wrap"><table id="devices-table"><thead><tr><th>Device Key ID</th><th>License</th><th>Label</th><th>Status</th><th>Last Seen</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
+          <div class="table-wrap">
+            <table id="devices-table">
+              <thead>
+                <tr>
+                  <th data-i18n="colDeviceKey">Device Key ID</th>
+                  <th data-i18n="colLicense">License</th>
+                  <th data-i18n="colLabel">Label</th>
+                  <th data-i18n="colStatus">Status</th>
+                  <th data-i18n="colLastSeen">Last Seen</th>
+                  <th data-i18n="colActions">Actions</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -138,29 +213,107 @@
         <div class="card">
           <div class="row between">
             <div>
-              <h3>Ed25519 Signing Keys</h3>
-              <p class="muted">Retired keys remain verify-enabled during lease overlap; rotation requires active Step-Up auth.</p>
+              <h3 data-i18n="signingKeysTitle">Ed25519 Signing Keys</h3>
+              <p class="muted" data-i18n="signingKeysSub">Retired keys remain verify-enabled during lease overlap; rotation requires Owner role and Step-Up auth.</p>
             </div>
-            <button id="rotate-key-btn" class="btn danger sm" type="button">Rotate Primary Key</button>
+            <button id="rotate-key-btn" class="btn danger sm" type="button" data-min-role="owner" data-i18n="rotateKey">Rotate Primary Key</button>
           </div>
-          <div class="table-wrap"><table id="keys-table"><thead><tr><th>Key ID</th><th>Algorithm</th><th>State</th><th>Public Key (base64url)</th><th>Created</th></tr></thead><tbody></tbody></table></div>
+          <div class="table-wrap">
+            <table id="keys-table">
+              <thead>
+                <tr>
+                  <th data-i18n="colKeyId">Key ID</th>
+                  <th data-i18n="colAlgorithm">Algorithm</th>
+                  <th data-i18n="colState">State</th>
+                  <th data-i18n="colPubKey">Public Key (base64url)</th>
+                  <th data-i18n="colCreated">Created</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <section id="tab-webhooks" class="tab-panel hidden">
-        <div class="card">
-          <h3>Add Outbound Webhook</h3>
+        <div class="card" data-min-role="owner">
+          <h3 data-i18n="addWebhook">Add Outbound Webhook</h3>
           <form id="webhook-form" class="form-grid">
-            <label><span>Name</span><input id="w-name" placeholder="billing-sync" required /></label>
-            <label><span>Endpoint URL</span><input id="w-url" type="url" placeholder="https://example.com/hooks/qiling" required /></label>
-            <label><span>Events (comma or *)</span><input id="w-events" value="*" /></label>
-            <div class="align-end"><button class="btn primary" type="submit">Create Webhook</button></div>
+            <label><span data-i18n="colName">Name</span><input id="w-name" placeholder="billing-sync" required /></label>
+            <label><span data-i18n="endpointUrl">Endpoint URL</span><input id="w-url" type="url" placeholder="https://example.com/hooks/qiling" required /></label>
+            <label><span data-i18n="eventsComma">Events (comma or *)</span><input id="w-events" value="*" /></label>
+            <div class="align-end"><button class="btn primary" type="submit" data-i18n="createWebhook">Create Webhook</button></div>
           </form>
           <div id="webhook-secret-box" class="code-box hidden"></div>
         </div>
         <div class="card">
-          <h3>Configured Endpoints</h3>
-          <div class="table-wrap"><table id="webhooks-table"><thead><tr><th>Name</th><th>URL</th><th>Events</th><th>Secret</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
+          <h3 data-i18n="configuredEndpoints">Configured Endpoints</h3>
+          <div class="table-wrap">
+            <table id="webhooks-table">
+              <thead>
+                <tr>
+                  <th data-i18n="colName">Name</th>
+                  <th data-i18n="colUrl">URL</th>
+                  <th data-i18n="colEvents">Events</th>
+                  <th data-i18n="colSecret">Secret</th>
+                  <th data-i18n="colActions">Actions</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <h3 data-i18n="deliveryLogs">Recent Delivery Logs</h3>
+          <div class="table-wrap">
+            <table id="deliveries-table">
+              <thead>
+                <tr>
+                  <th data-i18n="colTime">Time</th>
+                  <th data-i18n="colEvent">Event</th>
+                  <th data-i18n="colWebhookId">Webhook</th>
+                  <th data-i18n="colStatus">Status</th>
+                  <th data-i18n="colError">Error</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-users" class="tab-panel hidden">
+        <div class="card" data-min-role="owner">
+          <h3 data-i18n="createAdminUser">Create Admin User (RBAC)</h3>
+          <form id="user-form" class="form-grid">
+            <label><span data-i18n="username">Username</span><input id="u-name" minlength="3" placeholder="ops-bot" required /></label>
+            <label><span data-i18n="passwordMin8">Password (min 8 chars)</span><input id="u-pass" type="password" minlength="8" required /></label>
+            <label>
+              <span data-i18n="colRole">Role</span>
+              <select id="u-role">
+                <option value="auditor">auditor (read-only)</option>
+                <option value="operator">operator (products / licenses / devices)</option>
+                <option value="owner">owner (full admin + keys + RBAC)</option>
+              </select>
+            </label>
+            <div class="align-end"><button class="btn primary" type="submit" data-i18n="addUser">Create User</button></div>
+          </form>
+        </div>
+        <div class="card">
+          <h3 data-i18n="navUsers">Admin Users</h3>
+          <div class="table-wrap">
+            <table id="users-table">
+              <thead>
+                <tr>
+                  <th data-i18n="username">Username</th>
+                  <th data-i18n="colRole">Role</th>
+                  <th data-i18n="colCreated">Created</th>
+                  <th data-i18n="colActions">Actions</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -168,13 +321,27 @@
         <div class="card">
           <div class="row between">
             <div>
-              <h3>Tamper-Evident Audit Chain</h3>
-              <p class="muted">Normalized-before-hash length-prefixed SHA-256 chain.</p>
+              <h3 data-i18n="auditTitle">Tamper-Evident Audit Chain</h3>
+              <p class="muted" data-i18n="auditSub">Normalized-before-hash length-prefixed SHA-256 chain.</p>
             </div>
-            <button id="verify-audit-btn" class="btn primary sm" type="button">Verify Integrity</button>
+            <button id="verify-audit-btn" class="btn primary sm" type="button" data-i18n="verifyIntegrity">Verify Integrity</button>
           </div>
           <div id="audit-verify-banner" class="alert hidden"></div>
-          <div class="table-wrap"><table id="audit-table"><thead><tr><th>#</th><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Hash</th></tr></thead><tbody></tbody></table></div>
+          <div class="table-wrap">
+            <table id="audit-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th data-i18n="colTime">Time</th>
+                  <th data-i18n="colActor">Actor</th>
+                  <th data-i18n="colAction">Action</th>
+                  <th data-i18n="colTarget">Target</th>
+                  <th data-i18n="colHash">Hash</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
       </section>
     </main>
@@ -182,12 +349,32 @@
 
   <dialog id="stepup-dialog" class="modal">
     <form id="stepup-form" class="stack">
-      <h3>Step-Up Verification</h3>
-      <p class="muted">Re-enter your admin password to authorize sensitive changes for the next 10 minutes.</p>
-      <label><span>Password</span><input id="stepup-pass" type="password" required /></label>
+      <h3 data-i18n="stepUpTitle">Step-Up Verification</h3>
+      <p class="muted" data-i18n="stepUpSub">Re-enter your admin password to authorize sensitive changes for the next 10 minutes.</p>
+      <label><span data-i18n="password">Password</span><input id="stepup-pass" type="password" required /></label>
       <div class="row end gap-sm">
-        <button id="stepup-cancel" class="btn ghost" type="button">Cancel</button>
-        <button class="btn primary" type="submit">Confirm</button>
+        <button id="stepup-cancel" class="btn ghost" type="button" data-i18n="cancel">Cancel</button>
+        <button class="btn primary" type="submit" data-i18n="confirm">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="product-edit-dialog" class="modal modal-wide">
+    <form id="product-edit-form" class="stack">
+      <h3 data-i18n="editProductTitle">Edit Product</h3>
+      <input id="pe-id" type="hidden" />
+      <div class="form-grid">
+        <label><span data-i18n="colCode">Code</span><input id="pe-code" disabled /></label>
+        <label><span data-i18n="colName">Name</span><input id="pe-name" required /></label>
+        <label><span data-i18n="defaultSeats">Default Seats</span><input id="pe-seats" type="number" min="1" required /></label>
+        <label><span data-i18n="leaseTtl">Lease TTL (s)</span><input id="pe-ttl" type="number" min="60" required /></label>
+        <label><span data-i18n="graceSec">Grace (s)</span><input id="pe-grace" type="number" min="0" required /></label>
+        <label><span data-i18n="acceptedBuilds">Accepted Builds (comma)</span><input id="pe-builds" placeholder="1.0.0, 1.1.0" /></label>
+      </div>
+      <label class="check" style="padding-top:4px"><input id="pe-req-build" type="checkbox" /><span data-i18n="enforceAllowlist">Enforce build allowlist</span></label>
+      <div class="row end gap-sm">
+        <button id="pe-cancel" class="btn ghost" type="button" data-i18n="cancel">Cancel</button>
+        <button class="btn primary" type="submit" data-i18n="saveChanges">Save Changes</button>
       </div>
     </form>
   </dialog>

@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  binaries:
+    name: Publish ${{ matrix.rid }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+            ext: zip
+          - rid: linux-x64
+            os: ubuntu-latest
+            ext: tar.gz
+          - rid: linux-arm64
+            os: ubuntu-latest
+            ext: tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Publish self-contained single-file binary
+        run: |
+          dotnet publish server/QilingGate.Server/QilingGate.Server.csproj -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o dist/${{ matrix.rid }}
+
+      - name: Package Windows archive
+        if: matrix.ext == 'zip'
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          Copy-Item LICENSE, README.md, README.zh-CN.md, deploy/.env.example dist/${{ matrix.rid }}/
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Compress-Archive -Path "dist/${{ matrix.rid }}/*" -DestinationPath "out/qiling-gate-${tag}-${{ matrix.rid }}.zip" -Force
+
+      - name: Package Linux archive
+        if: matrix.ext == 'tar.gz'
+        shell: bash
+        run: |
+          TAG="${{ github.ref_name }}"
+          cp LICENSE README.md README.zh-CN.md deploy/.env.example "dist/${{ matrix.rid }}/"
+          mkdir -p out
+          tar -czf "out/qiling-gate-${TAG}-${{ matrix.rid }}.tar.gz" -C "dist/${{ matrix.rid }}" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qiling-gate-${{ matrix.rid }}
+          path: out/*
+
+  publish-release:
+    name: Attach Archives & SHA256SUMS
+    needs: [binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate checksums and upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          cd artifacts
+          sha256sum qiling-gate-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$REPO" --title "QilingGate $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" qiling-gate-* SHA256SUMS.txt --repo "$REPO" --clobber
+
+  container:
+    name: Push GHCR Container Image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build and push image
+        env:
+          TAG: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          OWNER_LC=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          IMAGE="ghcr.io/${OWNER_LC}/qiling-gate"
+          docker build -f deploy/Dockerfile \
+            -t "${IMAGE}:${TAG}" \
+            -t "${IMAGE}:latest" \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.version=${TAG}" \
+            --label "org.opencontainers.image.licenses=Apache-2.0" \
+            .
+          docker push "${IMAGE}:${TAG}"
+          docker push "${IMAGE}:latest"

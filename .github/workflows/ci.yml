@@ -10,9 +10,13 @@ on:
 permissions:
   contents: read
 
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
 jobs:
   dotnet:
-    name: .NET 8 Build & Test
+    name: .NET 8 Build & Unit Tests (SQLite)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +25,84 @@ jobs:
           dotnet-version: "8.0.x"
       - run: dotnet restore QilingGate.sln
       - run: dotnet test QilingGate.sln -c Release --no-restore --nologo -v minimal
+
+  postgres-integration:
+    name: PostgreSQL 17 Integration Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: pg_ci_test_password
+          POSTGRES_DB: qiling_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Run real PostgreSQL 17 integration suite
+        env:
+          QILING_TEST_POSTGRES_DSN: Host=127.0.0.1;Port=5432;Database=qiling_test;Username=postgres;Password=pg_ci_test_password
+        run: |
+          OUTPUT=$(dotnet test server/QilingGate.Tests/QilingGate.Tests.csproj -c Release --filter "FullyQualifiedName~PostgresIntegrationTests" --nologo -v normal)
+          echo "$OUTPUT"
+          echo "$OUTPUT" | grep -Eq "Failed:[[:space:]]+0,[[:space:]]+Passed:[[:space:]]+1,[[:space:]]+Skipped:[[:space:]]+0"
+
+  live-http-e2e:
+    name: Live HTTP E2E (SDKs + RBAC + Stripe + Metrics + 429)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Publish server for E2E
+        run: dotnet publish server/QilingGate.Server/QilingGate.Server.csproj -c Release -o /tmp/qg-e2e-pub --no-self-contained --nologo
+      - name: Run live E2E smoke test (TS SDK + Python SDK + RBAC + Stripe + /metrics + rate limit)
+        env:
+          QILING_LISTEN_URL: http://127.0.0.1:18741
+          QILING_STORAGE: sqlite
+          QILING_SQLITE_PATH: /tmp/qg-e2e.db
+          QILING_KEYRING_PATH: /tmp/qg-e2e-keys.json
+          QILING_ALLOW_INSECURE_COOKIES: "true"
+          QILING_PEPPER: utf8:ci-e2e-test-pepper-value-0001
+          QILING_ADMIN_USER: admin
+          QILING_ADMIN_PASSWORD: CiAdminPassword2026!
+          QILING_METRICS_TOKEN: ci-metrics-token-local
+          QILING_STRIPE_WEBHOOK_SECRET: ci-stripe-webhook-local
+          QILING_PROVISION_WEBHOOK_SECRET: ci-provision-webhook-local
+          QILING_RATE_LIMIT_AUTH_PER_MIN: "8"
+          QILING_E2E_URL: http://127.0.0.1:18741
+          QILING_E2E_CHECK_RATELIMIT: "1"
+        run: |
+          rm -f /tmp/qg-e2e.db* /tmp/qg-e2e-keys.json
+          (cd /tmp/qg-e2e-pub && exec dotnet QilingGate.Server.dll) > /tmp/qg-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true; wait $SERVER_PID 2>/dev/null || true' EXIT
+          node --experimental-strip-types scripts/e2e-smoke.mjs || { cat /tmp/qg-server.log; exit 1; }
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0, "sdks/python")
+          from qiling_gate import QilingGateClient
+          cli = QilingGateClient("http://127.0.0.1:18741", tenant="default")
+          ch = cli.issue_challenge("activate")
+          assert ch.get("challenge_id") and ch.get("nonce") and ch.get("server_unix", 0) > 0, ch
+          print("PYTHON_LIVE_CHALLENGE_PASS", ch["challenge_id"])
+          PY
 
   sdks-and-edge:
     name: SDKs (C++20 / TS / Python) & Edge
@@ -35,7 +117,9 @@ jobs:
           python-version: "3.12"
 
       - name: Web Console JS syntax check
-        run: node --check server/QilingGate.Server/wwwroot/app.js
+        run: |
+          node --check server/QilingGate.Server/wwwroot/app.js
+          ! grep -Eq "window\.localStorage|localStorage[.\[]" server/QilingGate.Server/wwwroot/app.js
 
       - name: TypeScript SDK self-check
         run: |
@@ -90,6 +174,20 @@ jobs:
           cmake -S sdks/cpp -B /tmp/qg-cpp-build -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/qg-cpp-build
           ctest --test-dir /tmp/qg-cpp-build --output-on-failure
+
+  secret-scan:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Gitleaks v8.30.1
+        run: |
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks detect --source . --no-git --redact --exit-code 1
+          /tmp/gitleaks git . --redact --exit-code 1
 
   docker-build:
     name: Docker Image Build Check

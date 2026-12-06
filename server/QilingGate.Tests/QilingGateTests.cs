@@ -424,4 +424,57 @@ public sealed class QilingGateTests : IDisposable
         Assert.False(WebhookDispatcher.VerifyHmacSignature(secret, now, body, sig, now + 400));
         Assert.False(WebhookDispatcher.VerifyHmacSignature(secret, now, body + " ", sig, now));
     }
+
+    [Fact]
+    public void StripeWebhookSignature_SupportsMultiV1RotationAndRejectsSkew()
+    {
+        const string secret = "stripe_test_signing_value";
+        const string body = "{\"type\":\"checkout.session.completed\"}";
+        const long now = 1_780_000_000;
+        var v1 = Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes($"{now}.{body}"))).ToLowerInvariant();
+        var dummyOld = new string('0', 64);
+
+        Assert.True(WebhookDispatcher.VerifyStripeSignature(secret, body, $"t={now},v1={dummyOld},v1={v1}", now + 15));
+        Assert.False(WebhookDispatcher.VerifyStripeSignature(secret, body, $"t={now},v1={dummyOld}", now + 15));
+        Assert.False(WebhookDispatcher.VerifyStripeSignature(secret, body, $"t={now - 500},v1={v1}", now));
+    }
+
+    [Fact]
+    public async Task AdminRolesAndUserCrud_EnforceHierarchy()
+    {
+        Assert.True(AdminRoles.Satisfies("owner", AdminRoles.Owner));
+        Assert.True(AdminRoles.Satisfies("owner", AdminRoles.Operator));
+        Assert.True(AdminRoles.Satisfies("operator", AdminRoles.Auditor));
+        Assert.False(AdminRoles.Satisfies("operator", AdminRoles.Owner));
+        Assert.False(AdminRoles.Satisfies("auditor", AdminRoles.Operator));
+        Assert.False(AdminRoles.IsValid("superuser"));
+
+        var (store, clock, _, _, _, _, tenant, _) = await CreateFixtureAsync();
+        var u = await store.CreateAdminUserAsync(tenant.Id, "viewer1", PasswordHasher.Hash("ViewerPass!2026"), AdminRoles.Auditor, clock.Unix);
+        Assert.NotNull(u);
+        Assert.Null(await store.CreateAdminUserAsync(tenant.Id, "VIEWER1", PasswordHasher.Hash("ViewerPass!2026"), AdminRoles.Auditor, clock.Unix));
+        Assert.Single(await store.ListAdminUsersAsync(tenant.Id));
+        Assert.True(await store.DeleteAdminUserAsync(tenant.Id, u!.Id));
+        Assert.Empty(await store.ListAdminUsersAsync(tenant.Id));
+    }
+
+    [Fact]
+    public void PrometheusMetrics_RenderValidTextFormat()
+    {
+        var m = new GateMetrics();
+        m.IncChallenge();
+        m.IncActivation(true);
+        m.IncActivation(false);
+        m.IncRenewalIdempotent();
+        m.IncRateLimited();
+        m.IncWebhookStripe(true);
+        var txt = m.RenderPrometheus(3, "sqlite", "0.2.0");
+        Assert.Contains("qiling_build_info{version=\"0.2.0\",storage=\"sqlite\"} 1", txt);
+        Assert.Contains("qiling_challenges_issued_total 1", txt);
+        Assert.Contains("qiling_activations_total{outcome=\"ok\"} 1", txt);
+        Assert.Contains("qiling_activations_total{outcome=\"denied\"} 1", txt);
+        Assert.Contains("qiling_rate_limited_total 1", txt);
+        Assert.Contains("qiling_webhooks_inbound_total{provider=\"stripe\",outcome=\"ok\"} 1", txt);
+        Assert.Contains("qiling_signer_key_lookups_total 3", txt);
+    }
 }

@@ -37,6 +37,42 @@ public sealed class WebhookDispatcher
         return ConstantTime.EqualsUtf8(expected, headerSignature.Trim().ToLowerInvariant());
     }
 
+    /// <summary>
+    /// Verifies Stripe's `Stripe-Signature: t=&lt;unix&gt;,v1=&lt;hex&gt;[,v1=&lt;hex2&gt;]` header in constant time.
+    /// Supports multiple v1 entries during Stripe webhook secret rotation.
+    /// </summary>
+    public static bool VerifyStripeSignature(string secret, string payloadJson, string? stripeSigHeader, long serverNowUnix, int maxSkewSeconds = 300)
+    {
+        if (string.IsNullOrWhiteSpace(secret) || string.IsNullOrWhiteSpace(stripeSigHeader))
+            return false;
+
+        long? ts = null;
+        var v1Sigs = new List<string>();
+        foreach (var part in stripeSigHeader.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var idx = part.IndexOf('=');
+            if (idx <= 0 || idx == part.Length - 1) continue;
+            var k = part[..idx].Trim();
+            var v = part[(idx + 1)..].Trim();
+            if (k == "t" && long.TryParse(v, out var parsed)) ts = parsed;
+            else if (k == "v1" && v.Length == 64) v1Sigs.Add(v.ToLowerInvariant());
+        }
+
+        if (!ts.HasValue || v1Sigs.Count == 0 || Math.Abs(serverNowUnix - ts.Value) > maxSkewSeconds)
+            return false;
+
+        var key = Encoding.UTF8.GetBytes(secret);
+        var msg = Encoding.UTF8.GetBytes($"{ts.Value}.{payloadJson}");
+        var expectedHex = Convert.ToHexString(HMACSHA256.HashData(key, msg)).ToLowerInvariant();
+        var matched = false;
+        foreach (var candidate in v1Sigs)
+        {
+            if (ConstantTime.EqualsUtf8(expectedHex, candidate))
+                matched = true;
+        }
+        return matched;
+    }
+
     public async Task DispatchAsync(string tenantId, string eventType, object data, CancellationToken ct = default)
     {
         var hooks = await _store.ListWebhooksAsync(tenantId, ct);
