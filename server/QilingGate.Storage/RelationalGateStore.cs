@@ -1144,7 +1144,7 @@ public sealed class SqliteGateStore : RelationalGateStore
             }
             catch
             {
-                await tx.RollbackAsync(CancellationToken.None);
+                try { await tx.RollbackAsync(CancellationToken.None); } catch { /* preserve original exception */ }
                 throw;
             }
         }
@@ -1192,7 +1192,10 @@ public sealed class PostgresGateStore : RelationalGateStore, IAsyncDisposable
                 }
                 catch
                 {
-                    await tx.RollbackAsync(CancellationToken.None);
+                    if (tx.Connection is not null)
+                    {
+                        try { await tx.RollbackAsync(CancellationToken.None); } catch { /* preserve original PostgresException (e.g. 40001) */ }
+                    }
                     throw;
                 }
             },
@@ -1218,7 +1221,10 @@ public sealed class PostgresGateStore : RelationalGateStore, IAsyncDisposable
         }
         catch
         {
-            await tx.RollbackAsync(CancellationToken.None);
+            if (tx.Connection is not null)
+            {
+                try { await tx.RollbackAsync(CancellationToken.None); } catch { /* preserve original PostgresException */ }
+            }
             throw;
         }
     }

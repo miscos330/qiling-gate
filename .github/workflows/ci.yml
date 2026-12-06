@@ -54,7 +54,8 @@ jobs:
         run: |
           set -o pipefail
           dotnet test server/QilingGate.Tests/QilingGate.Tests.csproj -c Release --filter "FullyQualifiedName~PostgresIntegrationTests" --nologo -v normal 2>&1 | tee /tmp/pg-test.log
-          grep -Eq "Failed:[[:space:]]+0,[[:space:]]+Passed:[[:space:]]+1,[[:space:]]+Skipped:[[:space:]]+0" /tmp/pg-test.log
+          grep -Eq "Passed:[[:space:]]+1([^0-9]|$)" /tmp/pg-test.log
+          ! grep -Eq "Skipped:[[:space:]]+[1-9]" /tmp/pg-test.log
 
   live-http-e2e:
     name: Live HTTP E2E (SDKs + RBAC + Stripe + Metrics + 429)
