@@ -52,9 +52,9 @@ jobs:
         env:
           QILING_TEST_POSTGRES_DSN: Host=127.0.0.1;Port=5432;Database=qiling_test;Username=postgres;Password=pg_ci_test_password
         run: |
-          OUTPUT=$(dotnet test server/QilingGate.Tests/QilingGate.Tests.csproj -c Release --filter "FullyQualifiedName~PostgresIntegrationTests" --nologo -v normal)
-          echo "$OUTPUT"
-          echo "$OUTPUT" | grep -Eq "Failed:[[:space:]]+0,[[:space:]]+Passed:[[:space:]]+1,[[:space:]]+Skipped:[[:space:]]+0"
+          set -o pipefail
+          dotnet test server/QilingGate.Tests/QilingGate.Tests.csproj -c Release --filter "FullyQualifiedName~PostgresIntegrationTests" --nologo -v normal 2>&1 | tee /tmp/pg-test.log
+          grep -Eq "Failed:[[:space:]]+0,[[:space:]]+Passed:[[:space:]]+1,[[:space:]]+Skipped:[[:space:]]+0" /tmp/pg-test.log
 
   live-http-e2e:
     name: Live HTTP E2E (SDKs + RBAC + Stripe + Metrics + 429)

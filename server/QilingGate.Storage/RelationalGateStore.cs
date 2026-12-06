@@ -53,6 +53,8 @@ public abstract class RelationalGateStore : IGateStore
     protected abstract Task<DbConnection> OpenConnectionAsync(CancellationToken ct);
     protected abstract Task<T> RunReadAsync<T>(Func<DbConnection, CancellationToken, Task<T>> work, CancellationToken ct);
     protected abstract Task<T> RunWriteTxAsync<T>(Func<DbConnection, DbTransaction, CancellationToken, Task<T>> work, CancellationToken ct);
+    protected virtual Task<T> RunAuditWriteTxAsync<T>(string tenantId, Func<DbConnection, DbTransaction, CancellationToken, Task<T>> work, CancellationToken ct) =>
+        RunWriteTxAsync(work, ct);
 
     public virtual async Task InitializeAsync(CancellationToken ct = default)
     {
@@ -908,7 +910,7 @@ public abstract class RelationalGateStore : IGateStore
     public Task<AuditEntry> AppendAuditAsync(
         string tenantId, string actorKind, string actorId, string action,
         string targetType, string targetId, string? detailJson, long occurredAtUnix, CancellationToken ct = default) =>
-        RunWriteTxAsync(async (conn, tx, token) =>
+        RunAuditWriteTxAsync(tenantId, async (conn, tx, token) =>
         {
             var last = await QuerySingleAsync(conn, tx,
                 "SELECT sequence, entry_hash_hex FROM audit_log WHERE tenant_id = @tid ORDER BY sequence DESC LIMIT 1",
@@ -1054,6 +1056,7 @@ public abstract class RelationalGateStore : IGateStore
         return v is bool b ? b : Convert.ToInt64(v) != 0;
     }
 
+    private static int ReadInt(DbDataReader r, int i) => Convert.ToInt32(r.GetValue(i));
     private static string? ReadOptString(DbDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
     private static long? ReadOptLong(DbDataReader r, int i) => r.IsDBNull(i) ? null : r.GetInt64(i);
 
@@ -1072,9 +1075,9 @@ public abstract class RelationalGateStore : IGateStore
 
     private static Tenant ReadTenant(DbDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetInt64(3));
     private static Product ReadProduct(DbDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt32(4), r.GetInt32(5), r.GetInt32(6), ParseStringList(r.GetString(7)), ReadBool(r, 8), r.GetInt64(9), r.GetInt64(10));
-    private static License ReadLicense(DbDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), (LicenseStatus)r.GetInt32(6), r.GetInt32(7), r.GetInt32(8), r.GetInt32(9), r.GetInt64(10), ReadOptLong(r, 11), r.GetString(12), r.GetInt64(13), r.GetInt64(14));
-    private static Device ReadDevice(DbDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), (DeviceStatus)r.GetInt32(6), r.GetInt64(7), r.GetInt64(8), r.GetInt64(9));
-    private static LeaseSession ReadSession(DbDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetInt64(6), (SessionStatus)r.GetInt32(7), r.GetString(8), ReadOptString(r, 9), ReadOptLong(r, 10), ReadOptString(r, 11), r.GetInt64(12), r.GetInt64(13), r.GetInt64(14), r.GetInt32(15), r.GetString(16), r.GetInt64(17));
+    private static License ReadLicense(DbDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), (LicenseStatus)ReadInt(r, 6), r.GetInt32(7), r.GetInt32(8), r.GetInt32(9), r.GetInt64(10), ReadOptLong(r, 11), r.GetString(12), r.GetInt64(13), r.GetInt64(14));
+    private static Device ReadDevice(DbDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), (DeviceStatus)ReadInt(r, 6), r.GetInt64(7), r.GetInt64(8), r.GetInt64(9));
+    private static LeaseSession ReadSession(DbDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetInt64(6), (SessionStatus)ReadInt(r, 7), r.GetString(8), ReadOptString(r, 9), ReadOptLong(r, 10), ReadOptString(r, 11), r.GetInt64(12), r.GetInt64(13), r.GetInt64(14), r.GetInt32(15), r.GetString(16), r.GetInt64(17));
     private static ChallengeRecord ReadChallenge(DbDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), ReadOptString(r, 4), r.GetInt64(5), r.GetInt64(6), ReadOptLong(r, 7));
     private static AdminUser ReadAdminUser(DbDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetInt64(5));
     private static AdminSession ReadAdminSession(DbDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetInt64(7), r.GetInt64(8), r.GetInt64(9));
@@ -1194,7 +1197,31 @@ public sealed class PostgresGateStore : RelationalGateStore, IAsyncDisposable
                 }
             },
             ex => ex is PostgresException pg && SerializableRetry.IsRetryableSqlState(pg.SqlState),
+            maxAttempts: 8,
             ct: ct);
+
+    /// <summary>
+    /// Serializes per-tenant hash-chain appends with READ COMMITTED + transaction-scoped advisory lock
+    /// so each waiter observes the latest committed sequence without unique-key (23505) or SSI collisions.
+    /// </summary>
+    protected override async Task<T> RunAuditWriteTxAsync<T>(string tenantId, Func<DbConnection, DbTransaction, CancellationToken, Task<T>> work, CancellationToken ct)
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        try
+        {
+            await ExecNonQueryAsync(conn, tx, "SELECT pg_advisory_xact_lock(7148201, hashtext(@tid))",
+                new Dictionary<string, object?> { ["@tid"] = tenantId }, ct);
+            var result = await work(conn, tx, ct);
+            await tx.CommitAsync(ct);
+            return result;
+        }
+        catch
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
 
     public ValueTask DisposeAsync() => _dataSource.DisposeAsync();
 }
