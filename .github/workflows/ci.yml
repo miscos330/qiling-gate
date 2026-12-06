@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  dotnet:
+    name: .NET 8 Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - run: dotnet restore QilingGate.sln
+      - run: dotnet test QilingGate.sln -c Release --no-restore --nologo -v minimal
+
+  sdks-and-edge:
+    name: SDKs (C++20 / TS / Python) & Edge
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Web Console JS syntax check
+        run: node --check server/QilingGate.Server/wwwroot/app.js
+
+      - name: TypeScript SDK self-check
+        run: |
+          node --experimental-strip-types -e "
+          import('./sdks/typescript/src/index.ts').then(async (m) => {
+            const a = Buffer.from(m.canonicalEncode(['foo\nbar', 'baz'])).toString('utf8');
+            const b = Buffer.from(m.canonicalEncode(['foo', 'bar\nbaz'])).toString('utf8');
+            if (a === b || a !== '7:foo\nbar\n3:baz\n') throw new Error('canonical mismatch');
+            if (!m.isExpired(1000, 1000) || m.isExpired(1001, 1000)) throw new Error('expiry mismatch');
+            const id = await m.generateDeviceIdentity();
+            if (!id.deviceKeyId.startsWith('dk_') || id.deviceKeyId.length !== 27) throw new Error('dk mismatch');
+            console.log('TS_SDK_PASS', id.deviceKeyId);
+          });
+          "
+
+      - name: Edge Artifact Gate helper self-check
+        run: |
+          node --experimental-strip-types -e "
+          import('./edge/artifact-gate/src/index.ts').then(async (m) => {
+            const shards = new Set();
+            for (let i = 0; i < 200; i++) shards.add(await m.computeShardHex('agt_token_' + i));
+            if (shards.size <= 100) throw new Error('poor shard spread: ' + shards.size);
+            if (!m.isWithinActiveWindow(995, 1300, 997, 0)) throw new Error('nbf leeway failed');
+            if (m.isWithinActiveWindow(995, 1000, 1000, 0)) throw new Error('exp <= now failed');
+            if (!m.constantTimeEqual('abc', 'abc') || m.constantTimeEqual('abc', 'abd')) throw new Error('ct fail');
+            console.log('EDGE_HELPERS_PASS shards=' + shards.size);
+          });
+          "
+
+      - name: Python SDK self-check
+        run: |
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0, "sdks/python")
+          from qiling_gate import (
+              ClockSync, canonical_encode, compute_device_key_id,
+              compute_shard_hex, is_active_window, is_expired, normalize_license_key,
+          )
+          assert is_expired(1000, 1000) and not is_expired(1001, 1000)
+          assert canonical_encode(["foo\nbar", "baz"]) == b"7:foo\nbar\n3:baz\n"
+          assert normalize_license_key(" qg-ab12-cd34 ") == "QGAB12CD34"
+          cs = ClockSync(); cs.observe(1700000000, 1700000120)
+          assert cs.offset_seconds == -120 and cs.now_unix(1700000125) == 1700000005
+          assert is_active_window(1002, 1600, 1000, 5)
+          assert len(compute_device_key_id(b"\x01" * 32)) == 27
+          assert len({compute_shard_hex(f"agt_{i}") for i in range(200)}) > 100
+          print("PYTHON_SDK_PASS")
+          PY
+
+      - name: C++20 SDK CMake build & test
+        run: |
+          cmake -S sdks/cpp -B /tmp/qg-cpp-build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/qg-cpp-build
+          ctest --test-dir /tmp/qg-cpp-build --output-on-failure
+
+  docker-build:
+    name: Docker Image Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f deploy/Dockerfile -t qiling-gate:ci .
