@@ -89,6 +89,12 @@ docker compose -f deploy/docker-compose.yml --profile postgres up -d
 dotnet test QilingGate.sln -c Release
 ```
 
+## Companion Ecosystem
+
+- [**qiling-account**](https://github.com/miscos330/qiling-account) — Self-hosted customer account, email verification, Cloudflare Turnstile, and desktop device-flow identity service.
+- [**qiling-storefront**](https://github.com/miscos330/qiling-storefront) — Self-hosted digital license storefront (Next.js 15 + .NET 8 checkout/webhook backend) pairing with QilingGate's `/v2/hooks/provision`.
+- [**qiling-tg-support**](https://github.com/miscos330/qiling-tg-support) — Self-hosted Telegram support, ticket intake, text/OCR moderation, and FAQ knowledge-base bot with Web Console.
+
 ## Contributing & Security
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) and [SECURITY.md](./SECURITY.md).

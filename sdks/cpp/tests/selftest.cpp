@@ -1,4 +1,8 @@
 #include "qiling_gate/protocol.hpp"
+#ifdef _WIN32
+#include "qiling_gate/win_raii.hpp"
+#include <fstream>
+#endif
 #include <cassert>
 #include <iostream>
 
@@ -28,6 +32,25 @@ int main() {
     // 5. Active window leeway covers -5s nbf skew
     assert(is_active_window(1002, 1600, 1000, 5));
     assert(!is_active_window(1010, 1600, 1000, 5));
+
+#ifdef _WIN32
+    // 6. Atomic file replacement helper with transient AV-lock retry
+    {
+        namespace fs = std::filesystem;
+        const auto dir = fs::temp_directory_path() / "qiling_gate_cpp_selftest";
+        fs::create_directories(dir);
+        const auto tmp = dir / "state.tmp";
+        const auto dst = dir / "state.bin";
+        { std::ofstream out(dst, std::ios::binary); out << "old"; }
+        { std::ofstream out(tmp, std::ios::binary); out << "new-state"; }
+        win::atomic_replace_file_with_retry(tmp, dst);
+        std::string content;
+        { std::ifstream in(dst, std::ios::binary); in >> content; }
+        assert(content == "new-state");
+        assert(!fs::exists(tmp));
+        fs::remove_all(dir);
+    }
+#endif
 
     std::cout << "qiling_sdk_selftest: PASS\n";
     return 0;

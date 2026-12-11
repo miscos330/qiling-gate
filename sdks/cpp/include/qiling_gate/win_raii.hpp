@@ -9,6 +9,9 @@
 #include <bcrypt.h>
 #include <ncrypt.h>
 #include <winhttp.h>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace qiling_gate::win {
@@ -84,6 +87,33 @@ public:
 private:
     NCRYPT_KEY_HANDLE h_{0};
 };
+
+// Retries MoveFileExW when Windows endpoint security / antivirus scanners
+// briefly hold a sharing or access lock on freshly written state files.
+inline void atomic_replace_file_with_retry(
+    const std::filesystem::path& temp_path,
+    const std::filesystem::path& target_path,
+    int max_attempts = 10) {
+    DWORD last_error = ERROR_SUCCESS;
+    for (int attempt = 0; attempt < max_attempts; ++attempt) {
+        if (MoveFileExW(
+                temp_path.c_str(),
+                target_path.c_str(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            return;
+        }
+        last_error = GetLastError();
+        if (last_error != ERROR_ACCESS_DENIED &&
+            last_error != ERROR_SHARING_VIOLATION &&
+            last_error != ERROR_LOCK_VIOLATION) {
+            break;
+        }
+        Sleep(static_cast<DWORD>(15 * (attempt + 1)));
+    }
+    DeleteFileW(temp_path.c_str());
+    throw std::runtime_error(
+        "Atomic file replacement failed (Win32 error " + std::to_string(last_error) + ")");
+}
 
 } // namespace qiling_gate::win
 #endif

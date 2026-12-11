@@ -2,6 +2,12 @@
 
 All notable changes to **QilingGate** are documented here.
 
+## [0.2.2] - 2026-12-11
+
+### Added
+- **Windows C++20 SDK AV-lock resilient atomic file replace**: added `qiling_gate::win::atomic_replace_file_with_retry` in `sdks/cpp/include/qiling_gate/win_raii.hpp` with bounded backoff retries on transient Win32 `ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`, and `ERROR_LOCK_VIOLATION` locks, plus Windows selftest coverage.
+- **Companion ecosystem links**: documented companion self-hosted repositories (`qiling-account`, `qiling-storefront`, `qiling-tg-support`) in `README.md`.
+
 ## [0.2.1] - 2026-12-06
 
 ### Fixed
